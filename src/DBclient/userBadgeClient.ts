@@ -90,7 +90,11 @@ const isUniqueViolation = (e: unknown): boolean =>
 // (user_id, collection_id) unique constraint. The upsert only ever moves
 // a row toward earned: it never clears earned or earned_at, and a repeat
 // or concurrent call converges on exactly one row.
-const upsertEarnedBadge = async (userId: number, collectionId: number): Promise<void> => {
+const upsertEarnedBadge = async (
+  userId: number,
+  collectionId: number,
+  client: Prisma.TransactionClient,
+): Promise<void> => {
   const now = new Date();
   const where = {
     user_id_collection_id: {
@@ -99,7 +103,7 @@ const upsertEarnedBadge = async (userId: number, collectionId: number): Promise<
     },
   };
   try {
-    await prismaCtx.prisma.user_badges.upsert({
+    await client.user_badges.upsert({
       where,
       create: {
         user_id: userId,
@@ -117,11 +121,15 @@ const upsertEarnedBadge = async (userId: number, collectionId: number): Promise<
   } catch (e) {
     // Prisma's upsert is not a single atomic INSERT ON CONFLICT in this
     // version: two concurrent first-time records can race and one loses
-    // with P2002. The row now exists, so a plain update converges.
+    // with P2002. The row now exists, so a plain update converges. This
+    // retry only helps on the standalone (non-transaction) path: inside
+    // a transaction a P2002 aborts the transaction, so an in-transaction
+    // caller relies on the transaction's atomicity (the whole unit of
+    // work rolls back and can be retried) rather than on this retry.
     if (!isUniqueViolation(e)) {
       throw e;
     }
-    await prismaCtx.prisma.user_badges.update({
+    await client.user_badges.update({
       where,
       data: {
         earned: true,
@@ -133,7 +141,7 @@ const upsertEarnedBadge = async (userId: number, collectionId: number): Promise<
   // Rows that predate the earned_at column (or were written earned by an
   // older path) may still have earned_at NULL after the upsert's update
   // branch; fill it once. This never overwrites an existing earned_at.
-  await prismaCtx.prisma.user_badges.updateMany({
+  await client.user_badges.updateMany({
     where: {
       user_id: userId,
       collection_id: collectionId,
@@ -147,13 +155,16 @@ const upsertEarnedBadge = async (userId: number, collectionId: number): Promise<
 
 // Record every newly earned badge for a user. Additive only: this is the
 // single write path for earned achievements, used at earn time (beer
-// logging) and as a write-through on badge reads.
+// logging) and as a write-through on badge reads. Pass a transaction
+// client to record as part of that transaction (the beer-log path does,
+// so the award commits or rolls back together with the log entry).
 export const recordEarnedBadges = async (
   userId: number,
   collectionIds: number[],
+  client: Prisma.TransactionClient = prismaCtx.prisma,
 ): Promise<void> => {
   for (const collectionId of [...new Set(collectionIds)]) {
-    await upsertEarnedBadge(userId, collectionId);
+    await upsertEarnedBadge(userId, collectionId, client);
   }
 };
 
@@ -213,14 +224,15 @@ export const calculateCollectionProgress = async (userId: number): Promise<UserB
 export const calcCollectionProgressionForUserBeer = async (
   user_id: number,
   beer_id: number,
+  client: Prisma.TransactionClient = prismaCtx.prisma,
 ): Promise<UserBadge[]> => {
   const [collections, userBeer, userBeers] = await Promise.all([
-    prismaCtx.prisma.collections.findMany({
+    client.collections.findMany({
       include: {
         collection_beers: true,
       },
     }),
-    prismaCtx.prisma.user_beers.findUnique({
+    client.user_beers.findUnique({
       where: {
         user_id_beer_id: {
           beer_id,
@@ -228,7 +240,7 @@ export const calcCollectionProgressionForUserBeer = async (
         },
       },
     }),
-    prismaCtx.prisma.user_beers.findMany({
+    client.user_beers.findMany({
       where: {
         user_id,
       },
