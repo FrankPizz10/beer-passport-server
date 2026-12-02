@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import {
   addBeerToCollectionWithHistory,
   createCollectionWithHistory,
@@ -7,7 +8,11 @@ import {
 } from '../../src/DBclient/collectionAdmin';
 
 const collection = {
-  id: 3, name: 'Northwest', description: 'Regional beers', difficulty: 2, retired_at: null,
+  id: 3,
+  name: 'Northwest',
+  description: 'Regional beers',
+  difficulty: 2,
+  retired_at: null,
 };
 
 function fakePrisma(overrides: any = {}) {
@@ -32,7 +37,11 @@ function fakePrisma(overrides: any = {}) {
 
 it('creates and updates collections with an append-only before/after snapshot', async () => {
   const { tx, prisma } = fakePrisma();
-  await createCollectionWithHistory(prisma, { name: 'Northwest', description: 'Regional beers', difficulty: 2 }, 'admin-uid');
+  await createCollectionWithHistory(
+    prisma,
+    { name: 'Northwest', description: 'Regional beers', difficulty: 2 },
+    'admin-uid',
+  );
   await updateCollectionWithHistory(prisma, 3, { name: 'Updated', description: 'Regional beers', difficulty: 3 }, 'admin-uid');
   expect(tx.collection_history_events.create).toHaveBeenCalledTimes(2);
   expect(tx.collection_history_events.create.mock.calls[0][0].data.action).toBe('created');
@@ -40,6 +49,24 @@ it('creates and updates collections with an append-only before/after snapshot', 
     collection_id: 3, action: 'updated', actor_uid: 'admin-uid',
     before_data: { id: 3, name: 'Northwest', difficulty: 2 },
     after_data: { id: 3, name: 'Updated', difficulty: 3 },
+  });
+});
+
+
+it('adds a member and records the membership change', async () => {
+  const { tx, prisma } = fakePrisma();
+  await addBeerToCollectionWithHistory(prisma, 3, 7, 'admin-uid');
+  expect(tx.collection_beers.create).toHaveBeenCalledWith({
+    data: { collection_id: 3, beer_id: 7 },
+  });
+  expect(tx.collection_history_events.create).toHaveBeenCalledWith({
+    data: {
+      collection_id: 3,
+      action: 'member_added',
+      actor_uid: 'admin-uid',
+      before_data: { beer_id: 7, included: false },
+      after_data: { beer_id: 7, included: true },
+    },
   });
 });
 
