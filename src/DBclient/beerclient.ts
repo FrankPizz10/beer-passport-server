@@ -51,6 +51,7 @@ export const getCollectionById = async (collectionId: number) => {
   const collections = await prismaCtx.prisma.collections.findUnique({
     where: {
       id: collectionId,
+      retired_at: null,
     },
   });
   return collections;
@@ -60,6 +61,7 @@ export const getBeersByCollectionId = async (collectionId: number) => {
   const beers = await prismaCtx.prisma.collection_beers.findMany({
     where: {
       collection_id: collectionId,
+      collections: { retired_at: null },
       beers: { archived_at: null },
     },
   });
@@ -70,6 +72,7 @@ export const getCollectionsByBeerId = async (beerId: number) => {
   const collections = await prismaCtx.prisma.collection_beers.findMany({
     where: {
       beer_id: beerId,
+      collections: { retired_at: null },
     },
   });
   return collections;
