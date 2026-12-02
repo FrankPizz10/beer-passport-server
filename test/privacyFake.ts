@@ -131,6 +131,26 @@ export const createPrivacyFake = () => {
           );
         },
       ),
+      create: jest.fn(async (args: { data: { requester_id: number; target_id: number } }) => {
+        if (
+          requests.some(
+            r => r.requester_id === args.data.requester_id && r.target_id === args.data.target_id,
+          )
+        ) {
+          throw new Prisma.PrismaClientKnownRequestError(
+            'Unique constraint failed on the fields: (`requester_id`,`target_id`)',
+            { code: 'P2002', clientVersion: '4.14.0' },
+          );
+        }
+        const row: FakeFollowRequest = {
+          id: nextRequestId++,
+          ...args.data,
+          created_at: new Date(),
+          updated_at: new Date(),
+        };
+        requests.push(row);
+        return row;
+      }),
       upsert: jest.fn(
         async (args: {
           where: { requester_id_target_id: { requester_id: number; target_id: number } };
@@ -204,10 +224,29 @@ export const createPrivacyFake = () => {
         ),
       ),
     },
+    // The only raw query in the feature is the users-row lock
+    // (SELECT id FROM users WHERE id = ? FOR UPDATE): answer it from
+    // the seeded users, one row when the user exists, none otherwise.
+    // Locking itself is a no-op in a single-threaded in-memory fake.
+    $queryRaw: jest.fn(async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+      const id = values[0] as number;
+      return users.some(u => u.id === id) ? [{ id }] : [];
+    }),
+  };
+
+  // $transaction is attached after the literal so its callback can
+  // close over the finished object. It runs the callback against the
+  // fake itself, like the real client runs it against the transaction
+  // client. Rollback is not modeled: the fake has no failure injection
+  // inside a transaction, and the transactional semantics are proven
+  // against a real database by the env-gated live concurrency suite.
+  const transactionalPrisma = {
+    ...prisma,
+    $transaction: jest.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback(prisma)),
   };
 
   return {
-    prisma,
+    prisma: transactionalPrisma,
     users,
     pairs,
     requests,

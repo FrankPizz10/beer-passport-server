@@ -14,7 +14,7 @@ import express from 'express';
 import { Server } from 'http';
 import { AddressInfo } from 'net';
 import friendRoutes from '../../src/Routes/friends';
-import { addFriend } from '../../src/DBclient/userclient';
+import { addFriend, addFriendOrFollowRequest } from '../../src/DBclient/userclient';
 import { prismaCtx } from '../../src/index';
 
 jest.mock('../../src/index', () => ({
@@ -29,13 +29,18 @@ jest.mock('../../src/index', () => ({
 }));
 jest.mock('../../src/DBclient/userclient', () => ({
   addFriend: jest.fn(),
+  addFriendOrFollowRequest: jest.fn(),
+  approveFollowRequest: jest.fn(),
+  deleteFollowRequest: jest.fn(),
   getFriendsByUserId: jest.fn(),
+  getPendingFollowRequests: jest.fn(),
 }));
 jest.mock('../../src/Notifications/sendNotifications', () => ({
   sendNotifications: jest.fn(),
 }));
 
 const mockAddFriend = addFriend as unknown as jest.Mock;
+const mockAddFlow = addFriendOrFollowRequest as unknown as jest.Mock;
 const prisma = prismaCtx.prisma as unknown as {
   notifications: { upsert: jest.Mock };
   users: { findUnique: jest.Mock; findMany: jest.Mock };
@@ -82,29 +87,31 @@ describe('POST /api/friends/:user2', () => {
     const body = await response.json();
     expect(body).toEqual({ Error: 'Cannot add yourself as a friend' });
     expect(mockAddFriend).not.toHaveBeenCalled();
+    expect(mockAddFlow).not.toHaveBeenCalled();
   });
 
   it('adds a different user and returns the created friendship', async () => {
-    // The add flow now looks the target up first (privacy check): a
-    // public target with no notification token.
-    prisma.users.findUnique.mockResolvedValue({
-      id: 8,
-      user_name: 'friend',
-      private: false,
-      notification_token: null,
+    // The decision (target lookup, pair check, pair insert) runs inside
+    // addFriendOrFollowRequest's transaction; a public target with no
+    // notification token comes back as an 'added' outcome and the route
+    // returns the created pair, as before.
+    mockAddFlow.mockResolvedValue({
+      outcome: 'added',
+      friend: { id: 42, user_1: 7, user_2: 8 },
+      notificationToken: null,
     });
-    mockAddFriend.mockResolvedValue({ id: 42, user_1: 7, user_2: 8 });
     const response = await fetch(`${baseUrl}/api/friends/8`, { method: 'POST' });
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body).toEqual({ id: 42, user_1: 7, user_2: 8 });
-    expect(mockAddFriend).toHaveBeenCalledWith(7, 8);
+    expect(mockAddFlow).toHaveBeenCalledWith(7, 8);
   });
 
   it('still rejects a non-numeric user2 with 400', async () => {
     const response = await fetch(`${baseUrl}/api/friends/abc`, { method: 'POST' });
     expect(response.status).toBe(400);
     expect(mockAddFriend).not.toHaveBeenCalled();
+    expect(mockAddFlow).not.toHaveBeenCalled();
   });
 });
 

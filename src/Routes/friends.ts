@@ -1,13 +1,11 @@
 import express, { Express, Request, Response } from 'express';
 import {
-  addFriend,
-  createFollowRequest,
+  addFriendOrFollowRequest,
+  approveFollowRequest,
   deleteFollowRequest,
-  getFollowRequest,
   getFriendsByUserId,
   getPendingFollowRequests,
 } from '../DBclient/userclient';
-import { getFriendPair, usersAreFriends } from '../DBclient/privacy';
 import { prismaCtx } from '..';
 import { sendNotifications } from '../Notifications/sendNotifications';
 
@@ -38,17 +36,15 @@ firendRoutes.post(
     }
     const callerId = parseInt(res.locals.user.id);
     const requesterId = parseInt(req.params.requesterId);
-    const request = await getFollowRequest(requesterId, callerId);
-    if (!request) {
-      return res.status(404).json({ Error: 'Follow request not found' });
-    }
     try {
-      // addFriend stores the pair in canonical order. If the pair already
-      // exists (created another way while the request was pending), the
-      // approval still converges: clear the request and return the pair.
-      const existing = await getFriendPair(callerId, requesterId);
-      const friend = existing ?? (await addFriend(callerId, requesterId));
-      await deleteFollowRequest(requesterId, callerId);
+      // approveFollowRequest consumes the request and creates the pair
+      // in one transaction: if a decline or cancel consumed the request
+      // first, it returns null and no pair is created; if it wins, the
+      // pair and the consumption commit together.
+      const friend = await approveFollowRequest(requesterId, callerId);
+      if (!friend) {
+        return res.status(404).json({ Error: 'Follow request not found' });
+      }
       await prismaCtx.prisma.notifications.upsert({
         where: {
           user_id_message: {
@@ -194,60 +190,57 @@ firendRoutes.post('/api/friends/:user2', async (req: Request, res: Response) => 
   }
   const callerId = parseInt(res.locals.user.id);
   const targetId = parseInt(req.params.user2);
-  const target = await prismaCtx.prisma.users.findUnique({
-    where: {
-      id: targetId,
-    },
-    select: {
-      id: true,
-      private: true,
-      notification_token: true,
-    },
-  });
-  if (!target) {
-    // Same rejection the route produced before, when the friends insert
-    // failed on the missing user.
+  // The whole decision runs in one transaction serialized on the
+  // target's users row (addFriendOrFollowRequest): the privacy flag is
+  // read under the row lock, so a public-to-private toggle cannot slip
+  // between the check and the write and leave an unapproved pair behind.
+  let decision;
+  try {
+    decision = await addFriendOrFollowRequest(callerId, targetId);
+  } catch (err) {
+    console.log(err);
     return res.status(400).json({ Error: 'Cannot add friend' });
   }
-  // An existing pair short-circuits exactly as before: the duplicate
-  // insert used to fail the pair unique constraint and land in the catch
-  // below with this same 400, before any notification was sent.
-  if (await usersAreFriends(callerId, targetId)) {
+  if (decision.outcome === 'target-not-found' || decision.outcome === 'already-friends') {
+    // Same rejections the route produced before: a missing target failed
+    // the friends insert, and a duplicate pair failed its unique
+    // constraint, both landing on this 400 before any notification.
     return res.status(400).json({ Error: 'Cannot add friend' });
   }
-  if (target.private) {
-    // Private target: no pair is created. The add becomes a pending
+  if (decision.outcome === 'requested') {
+    // Private target: no pair was created; the add became a pending
     // follow request that the target can approve or decline through
-    // /api/friends/requests. A repeat request while one is pending is
-    // idempotent and returns the same row. API change: the response is
-    // 202 with the follow_requests row, not 200 with a friends row.
-    const request = await createFollowRequest(callerId, targetId);
-    await prismaCtx.prisma.notifications.upsert({
-      where: {
-        user_id_message: {
+    // /api/friends/requests. Only a NEWLY created request notifies: a
+    // repeat while one is pending returns the same row with no second
+    // notification upsert and no second push. API change: the response
+    // is 202 with the follow_requests row, not 200 with a friends row.
+    if (decision.created) {
+      await prismaCtx.prisma.notifications.upsert({
+        where: {
+          user_id_message: {
+            user_id: targetId,
+            message: `${res.locals.user.user_name} requested to follow you`,
+          },
+        },
+        update: {
+          updated_at: new Date(),
+        },
+        create: {
           user_id: targetId,
+          type: 'FOLLOW_REQUEST',
           message: `${res.locals.user.user_name} requested to follow you`,
         },
-      },
-      update: {
-        updated_at: new Date(),
-      },
-      create: {
-        user_id: targetId,
-        type: 'FOLLOW_REQUEST',
-        message: `${res.locals.user.user_name} requested to follow you`,
-      },
-    });
-    if (target.notification_token) {
-      sendNotifications([target.notification_token], {
-        title: 'Follow Request',
-        body: `${res.locals.user.user_name} requested to follow you`,
       });
+      if (decision.notificationToken) {
+        sendNotifications([decision.notificationToken], {
+          title: 'Follow Request',
+          body: `${res.locals.user.user_name} requested to follow you`,
+        });
+      }
     }
-    return res.status(202).send(request);
+    return res.status(202).send(decision.request);
   }
   try {
-    const friend = await addFriend(callerId, targetId);
     await prismaCtx.prisma.notifications.upsert({
       where: {
         user_id_message: {
@@ -264,13 +257,13 @@ firendRoutes.post('/api/friends/:user2', async (req: Request, res: Response) => 
         message: `${res.locals.user.user_name} added you as a friend`,
       },
     });
-    if (target.notification_token) {
-      sendNotifications([target.notification_token], {
+    if (decision.notificationToken) {
+      sendNotifications([decision.notificationToken], {
         title: 'New Friend',
         body: `${res.locals.user.user_name} added you as a friend`,
       });
     }
-    return res.send(friend);
+    return res.send(decision.friend);
   } catch (err) {
     console.log(err);
     return res.status(400).json({ Error: 'Cannot add friend' });

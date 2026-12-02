@@ -45,8 +45,10 @@ import userRoutes from '../../src/Routes/users';
 import userbeerRoutes from '../../src/Routes/userbeers';
 import userbadgeRoutes from '../../src/Routes/userbadges';
 import { calculateCollectionProgress } from '../../src/DBclient/userBadgeClient';
+import { sendNotifications } from '../../src/Notifications/sendNotifications';
 
 const mockProgress = calculateCollectionProgress as unknown as jest.Mock;
+const mockPush = sendNotifications as unknown as jest.Mock;
 
 const BADGE_LIST = [
   {
@@ -168,6 +170,37 @@ describe('POST /api/friends/:user2 (add flow)', () => {
     expect(mockFake.requests).toHaveLength(1);
   });
 
+  it('notifies and pushes only once across two identical requests', async () => {
+    // Give the private target a push token so the push path fires.
+    const priv = mockFake.users.find(u => u.id === PRIV);
+    if (priv) {
+      priv.notification_token = 'expo-token-priv';
+    }
+    const first = await fetch(`${baseUrl}/api/friends/${PRIV}`, {
+      method: 'POST',
+      headers: asUser(STRANGER),
+    });
+    expect(first.status).toBe(202);
+    const second = await fetch(`${baseUrl}/api/friends/${PRIV}`, {
+      method: 'POST',
+      headers: asUser(STRANGER),
+    });
+    expect(second.status).toBe(202);
+    expect(mockFake.requests).toHaveLength(1);
+    // The repeat returns the existing row but sends nothing again: no
+    // second notification upsert (which would bump updated_at) and no
+    // second push.
+    const followRequestUpserts = mockFake.prisma.notifications.upsert.mock.calls.filter(
+      call => call[0].create.type === 'FOLLOW_REQUEST',
+    );
+    expect(followRequestUpserts).toHaveLength(1);
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith(['expo-token-priv'], {
+      title: 'Follow Request',
+      body: 'stranger requested to follow you',
+    });
+  });
+
   it('keeps the existing rejection when a pair already exists', async () => {
     mockFake.addPair(STRANGER, PUB);
     const res = await fetch(`${baseUrl}/api/friends/${PUB}`, {
@@ -262,6 +295,50 @@ describe('follow request management', () => {
     });
     expect(res.status).toBe(404);
     await expect(res.json()).resolves.toEqual({ Error: 'Follow request not found' });
+  });
+
+  it('approve after decline is a 404 and creates no pair', async () => {
+    const decline = await fetch(`${baseUrl}/api/friends/requests/${STRANGER}/decline`, {
+      method: 'POST',
+      headers: asUser(PRIV),
+    });
+    expect(decline.status).toBe(200);
+    const approve = await fetch(`${baseUrl}/api/friends/requests/${STRANGER}/approve`, {
+      method: 'POST',
+      headers: asUser(PRIV),
+    });
+    expect(approve.status).toBe(404);
+    await expect(approve.json()).resolves.toEqual({ Error: 'Follow request not found' });
+    expect(mockFake.requests).toHaveLength(0);
+    expect(
+      mockFake.pairs.some(
+        p =>
+          (p.user_1 === STRANGER && p.user_2 === PRIV) ||
+          (p.user_1 === PRIV && p.user_2 === STRANGER),
+      ),
+    ).toBe(false);
+  });
+
+  it('decline after approve is a 404 and the approved pair stays', async () => {
+    const approve = await fetch(`${baseUrl}/api/friends/requests/${STRANGER}/approve`, {
+      method: 'POST',
+      headers: asUser(PRIV),
+    });
+    expect(approve.status).toBe(200);
+    const decline = await fetch(`${baseUrl}/api/friends/requests/${STRANGER}/decline`, {
+      method: 'POST',
+      headers: asUser(PRIV),
+    });
+    expect(decline.status).toBe(404);
+    await expect(decline.json()).resolves.toEqual({ Error: 'Follow request not found' });
+    expect(mockFake.requests).toHaveLength(0);
+    expect(
+      mockFake.pairs.some(
+        p =>
+          (p.user_1 === STRANGER && p.user_2 === PRIV) ||
+          (p.user_1 === PRIV && p.user_2 === STRANGER),
+      ),
+    ).toBe(true);
   });
 
   it('the requester can cancel their own pending request via the remove-friend call', async () => {
@@ -386,6 +463,31 @@ describe('PUT /api/users/me/privacy', () => {
       headers: asUser(STRANGER),
     });
     expect(strangerView.status).toBe(403);
+  });
+
+  it('an add made after the target switches to private creates a request, not a pair', async () => {
+    const toggle = await fetch(`${baseUrl}/api/users/me/privacy`, {
+      method: 'PUT',
+      headers: { ...asUser(PUB), 'content-type': 'application/json' },
+      body: JSON.stringify({ private: true }),
+    });
+    expect(toggle.status).toBe(200);
+    const res = await fetch(`${baseUrl}/api/friends/${PUB}`, {
+      method: 'POST',
+      headers: asUser(STRANGER),
+    });
+    expect(res.status).toBe(202);
+    const body = await res.json();
+    expect(body.requester_id).toBe(STRANGER);
+    expect(body.target_id).toBe(PUB);
+    expect(mockFake.requests).toHaveLength(1);
+    expect(
+      mockFake.pairs.some(
+        p =>
+          (p.user_1 === STRANGER && p.user_2 === PUB) ||
+          (p.user_1 === PUB && p.user_2 === STRANGER),
+      ),
+    ).toBe(false);
   });
 
   it('rejects a missing or non-boolean private value', async () => {

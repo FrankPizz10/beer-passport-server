@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prismaCtx } from '..';
 
 // Privacy guard for Instagram-style private accounts (finding F-4).
@@ -18,8 +19,15 @@ import { prismaCtx } from '..';
 // The stored friends pair naming two users, or null. Pair symmetry: the
 // caller can occupy either column (canonical order user_1 < user_2
 // today, either order in MySQL-era rows), so both orientations match.
-export const getFriendPair = async (userA: number, userB: number) => {
-  return prismaCtx.prisma.friends.findFirst({
+// The client is a parameter so transactional callers (the add-friend
+// decision, follow-request approval) check pair state inside their own
+// transaction instead of racing a separate read.
+export const getFriendPair = async (
+  userA: number,
+  userB: number,
+  client: Prisma.TransactionClient = prismaCtx.prisma,
+) => {
+  return client.friends.findFirst({
     where: {
       OR: [
         { user_1: userA, user_2: userB },
@@ -29,8 +37,12 @@ export const getFriendPair = async (userA: number, userB: number) => {
   });
 };
 
-export const usersAreFriends = async (userA: number, userB: number): Promise<boolean> => {
-  return (await getFriendPair(userA, userB)) !== null;
+export const usersAreFriends = async (
+  userA: number,
+  userB: number,
+  client: Prisma.TransactionClient = prismaCtx.prisma,
+): Promise<boolean> => {
+  return (await getFriendPair(userA, userB, client)) !== null;
 };
 
 export const canViewUserActivity = async (viewerId: number, ownerId: number): Promise<boolean> => {
