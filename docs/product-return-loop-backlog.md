@@ -45,4 +45,4 @@ Do not add a global activity feed, public leaderboards, mandatory numeric rating
 - Confirm the initial non-beer canned beverage types and how they appear beside beer in search.
 - Choose whether partner rewards are in the relaunch or a later pilot; define redemption ownership and support.
 - Confirm whether curated regional trails are manually authored or require location/venue verification.
-- Keep API pagination additive until supported mobile versions and their existing full-catalog behavior are confirmed.
+- **Pagination compatibility is decided:** add paginated routes while preserving legacy route behavior and response shapes for older clients; confirm supported versions before any deprecation.
