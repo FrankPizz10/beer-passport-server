@@ -22,7 +22,10 @@ describe('src/index.ts error pipeline wiring', () => {
   it('registers the Sentry error handler exactly once, after the last route mount', () => {
     expect(SOURCE.split('Sentry.Handlers.errorHandler()')).toHaveLength(2);
     const errorHandlerAt = SOURCE.indexOf('app.use(Sentry.Handlers.errorHandler())');
-    const lastRouteAt = SOURCE.indexOf('app.use(secureRoutes)');
+    const lastRouteAt = Math.max(
+      SOURCE.indexOf('app.use(secureRoutes)'),
+      SOURCE.indexOf("app.get('/',"),
+    );
     expect(errorHandlerAt).toBeGreaterThan(-1);
     expect(lastRouteAt).toBeGreaterThan(-1);
     expect(errorHandlerAt).toBeGreaterThan(lastRouteAt);
