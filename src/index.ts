@@ -14,7 +14,6 @@ import collectionbeerRoutes from './Routes/collectionbeers';
 import collectionRoutes from './Routes/collections';
 import friendRoutes from './Routes/friends';
 import notificationsRoutes from './Routes/notifications';
-import { seedDatabase } from './DBclient/seedDatabase';
 import * as Sentry from '@sentry/node';
 import { ProfilingIntegration } from '@sentry/profiling-node';
 import { Expo } from 'expo-server-sdk';
@@ -76,6 +75,10 @@ app.use(friendRoutes);
 app.use(notificationsRoutes);
 app.use(secureRoutes);
 
+app.get('/', (req: Request, res: Response) => {
+  return res.send('BeerPassport Server Running! Stay Thirsty!');
+});
+
 // The Sentry error handler must be registered AFTER every route: error
 // middleware only sees errors that handlers registered before it forward
 // with next(err), so in its old position (before the routes) it could
@@ -96,12 +99,6 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 });
 
 export const prismaCtx = createContext();
-
-seedDatabase();
-
-app.get('/', (req: Request, res: Response) => {
-  return res.send('BeerPassport Server Running! Stay Thirsty!');
-});
 
 export const server = app.listen(PORT, () => {
   console.log(`⚡️[server]: Beer Passport Server is running at http://localhost:${PORT}`);

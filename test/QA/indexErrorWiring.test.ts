@@ -16,10 +16,16 @@ import { join } from 'path';
 const SOURCE = readFileSync(join(__dirname, '..', '..', 'src', 'index.ts'), 'utf8');
 
 describe('src/index.ts error pipeline wiring', () => {
+  it('does not import or invoke catalog/sample-user seeding during API startup', () => {
+    expect(SOURCE).not.toContain('seedDatabase');
+  });
   it('registers the Sentry error handler exactly once, after the last route mount', () => {
     expect(SOURCE.split('Sentry.Handlers.errorHandler()')).toHaveLength(2);
     const errorHandlerAt = SOURCE.indexOf('app.use(Sentry.Handlers.errorHandler())');
-    const lastRouteAt = SOURCE.indexOf('app.use(secureRoutes)');
+    const lastRouteAt = Math.max(
+      SOURCE.indexOf('app.use(secureRoutes)'),
+      SOURCE.indexOf("app.get('/',"),
+    );
     expect(errorHandlerAt).toBeGreaterThan(-1);
     expect(lastRouteAt).toBeGreaterThan(-1);
     expect(errorHandlerAt).toBeGreaterThan(lastRouteAt);
