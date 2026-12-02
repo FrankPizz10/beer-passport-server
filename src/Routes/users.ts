@@ -1,4 +1,4 @@
-import express, { Express, Request, Response } from 'express';
+import express, { Express, NextFunction, Request, Response } from 'express';
 import { prismaCtx } from '../index';
 import {
   deleteUser,
@@ -170,7 +170,7 @@ userRoutes.patch('/api/users/email', async (req: Request, res: Response) => {
 // Switching to private keeps every existing friendship (approved
 // follows); switching to public does not auto-approve pending follow
 // requests, which stay pending until approved or declined.
-userRoutes.put('/api/users/me/privacy', async (req: Request, res: Response) => {
+userRoutes.put('/api/users/me/privacy', async (req: Request, res: Response, next: NextFunction) => {
   if (typeof req.body.private !== 'boolean') {
     res.statusCode = 400;
     return res.json({ Error: 'Missing private' });
@@ -179,8 +179,11 @@ userRoutes.put('/api/users/me/privacy', async (req: Request, res: Response) => {
     const user = await updateUserPrivacy(parseInt(res.locals.user.id), req.body.private);
     return res.send(user);
   } catch (err) {
-    res.statusCode = 500;
-    return res.json({ Error: 'Something went wrong' });
+    // Forward to the error pipeline (Sentry, then the final
+    // responder): the client gets the same safe generic 500 body
+    // this handler used to return directly, and the failure also
+    // reaches monitoring instead of being swallowed here.
+    return next(err);
   }
 });
 
