@@ -32,16 +32,16 @@ import { prismaCtx } from '../../src/index';
 
 jest.mock('../../src/index', () => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { PrismaClient } = require('@prisma/client');
-  return { prismaCtx: { prisma: new PrismaClient() } };
+  const { PrismaClient: prismaClientCtor } = require('@prisma/client');
+  return { prismaCtx: { prisma: new prismaClientCtor() } };
 });
 jest.mock('../../src/Notifications/sendNotifications', () => ({
   sendNotifications: jest.fn(),
 }));
 
-const live = process.env.FRIENDS_LIVE_DB === '1';
-const describeLive = live ? describe : describe.skip;
-const legacyOk = process.env.FRIENDS_LIVE_LEGACY === '1';
+const LIVE = process.env.FRIENDS_LIVE_DB === '1';
+const describeLive = LIVE ? describe : describe.skip;
+const LEGACY_OK = process.env.FRIENDS_LIVE_LEGACY === '1';
 
 jest.setTimeout(120000);
 
@@ -73,7 +73,20 @@ const del = async (path: string, id: number) => {
 // The other party's id for each row of a friend-list response, derived
 // from the row's own user_1/user_2 scalars so the assertion is about
 // visibility, not about which nested key carries the user object.
-const listedFriendIds = (rows: any[], me: number): number[] =>
+interface FriendUserRef {
+  id: number;
+  user_name: string;
+  private: boolean;
+}
+
+interface FriendListRow {
+  user_1: number;
+  user_2: number;
+  users_friends_user_1Tousers?: FriendUserRef | null;
+  users_friends_user_2Tousers?: FriendUserRef | null;
+}
+
+const listedFriendIds = (rows: FriendListRow[], me: number): number[] =>
   rows.map(r => (r.user_1 === me ? r.user_2 : r.user_1));
 
 const seedPair = async (u1: number, u2: number) => {
@@ -85,7 +98,7 @@ const clearPairs = async () => {
 const pairRows = async () => prisma.friends.findMany({ orderBy: { id: 'asc' } });
 
 beforeAll(async () => {
-  if (!live) return;
+  if (!LIVE) return;
   const mk = async (name: string) => {
     const u = await prisma.users.create({
       data: {
@@ -120,14 +133,14 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  if (!live) return;
+  if (!LIVE) return;
   await clearPairs();
   await prisma.users.deleteMany({ where: { id: { in: [lo, hi, other] } } });
   await prisma.$disconnect();
   await new Promise(resolve => server.close(resolve));
 });
 
-const orderings: Array<{
+const ORDERINGS: Array<{
   label: string;
   legacy: boolean;
   stored: () => { u1: number; u2: number };
@@ -144,9 +157,8 @@ const orderings: Array<{
   },
 ];
 
-for (const ordering of orderings) {
-  const describeBlock =
-    ordering.legacy && !legacyOk ? describe.skip : describeLive;
+for (const ordering of ORDERINGS) {
+  const describeBlock = ordering.legacy && !LEGACY_OK ? describe.skip : describeLive;
   describeBlock(`pair symmetry: ${ordering.label}`, () => {
     beforeEach(async () => {
       await clearPairs();
@@ -170,11 +182,10 @@ for (const ordering of orderings) {
       ] as const) {
         const res = await get('/api/friends/', me);
         const row = res.body.find(
-          (r: any) => (r.user_1 === me ? r.user_2 : r.user_1) === friend,
+          (r: FriendListRow) => (r.user_1 === me ? r.user_2 : r.user_1) === friend,
         );
         expect(row).toBeDefined();
-        const nested =
-          row.users_friends_user_2Tousers ?? row.users_friends_user_1Tousers;
+        const nested = row.users_friends_user_2Tousers ?? row.users_friends_user_1Tousers;
         expect(nested).toBeDefined();
         expect(nested.id).toBe(friend);
         expect(Object.keys(nested).sort()).toEqual(['id', 'private', 'user_name']);
@@ -184,19 +195,19 @@ for (const ordering of orderings) {
     it('check: is-friend is true from both sides', async () => {
       const loChecksHi = await get(`/api/friends/${hi}`, lo);
       expect(loChecksHi.status).toBe(200);
-      expect(loChecksHi.body.some((u: any) => u.id === hi)).toBe(true);
+      expect(loChecksHi.body.some((u: { id: number }) => u.id === hi)).toBe(true);
       const hiChecksLo = await get(`/api/friends/${lo}`, hi);
       expect(hiChecksLo.status).toBe(200);
-      expect(hiChecksLo.body.some((u: any) => u.id === lo)).toBe(true);
+      expect(hiChecksLo.body.some((u: { id: number }) => u.id === lo)).toBe(true);
     });
 
     it('not-friends: neither side is offered the other as a non-friend', async () => {
       const fromLo = await get('/api/notfriends', lo);
-      expect(fromLo.body.some((u: any) => u.id === hi)).toBe(false);
-      expect(fromLo.body.some((u: any) => u.id === other)).toBe(true);
+      expect(fromLo.body.some((u: { id: number }) => u.id === hi)).toBe(false);
+      expect(fromLo.body.some((u: { id: number }) => u.id === other)).toBe(true);
       const fromHi = await get('/api/notfriends', hi);
-      expect(fromHi.body.some((u: any) => u.id === lo)).toBe(false);
-      expect(fromHi.body.some((u: any) => u.id === other)).toBe(true);
+      expect(fromHi.body.some((u: { id: number }) => u.id === lo)).toBe(false);
+      expect(fromHi.body.some((u: { id: number }) => u.id === other)).toBe(true);
     });
 
     it('removal initiated by the user_1 side removes the pair for both', async () => {
@@ -237,7 +248,9 @@ describeLive('add flows and edges', () => {
     expect(rows[0].user_2).toBe(hi);
     expect(listedFriendIds((await get('/api/friends/', lo)).body, lo)).toContain(hi);
     expect(listedFriendIds((await get('/api/friends/', hi)).body, hi)).toContain(lo);
-    expect((await get(`/api/friends/${lo}`, hi)).body.some((u: any) => u.id === lo)).toBe(true);
+    expect(
+      (await get(`/api/friends/${lo}`, hi)).body.some((u: { id: number }) => u.id === lo),
+    ).toBe(true);
   });
 
   it('add by the larger-id user stores one canonical pair, visible from both sides', async () => {
@@ -249,7 +262,9 @@ describeLive('add flows and edges', () => {
     expect(rows[0].user_2).toBe(hi);
     expect(listedFriendIds((await get('/api/friends/', lo)).body, lo)).toContain(hi);
     expect(listedFriendIds((await get('/api/friends/', hi)).body, hi)).toContain(lo);
-    expect((await get(`/api/friends/${hi}`, lo)).body.some((u: any) => u.id === hi)).toBe(true);
+    expect(
+      (await get(`/api/friends/${hi}`, lo)).body.some((u: { id: number }) => u.id === hi),
+    ).toBe(true);
   });
 
   it('duplicate adds in both orderings create no second pair and behave identically', async () => {

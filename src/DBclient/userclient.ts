@@ -321,12 +321,15 @@ export const getFriendsByUserId = async (user_id: number) => {
   // users_friends_user_2Tousers object always carries the OTHER party of
   // the pair (the friend), whichever column the caller occupies. The
   // row's own user_1/user_2 scalars are returned unchanged.
-  return rows.map((row) => {
-    const { users_friends_user_1Tousers, users_friends_user_2Tousers, ...rest } = row;
+  return rows.map(row => {
+    const {
+      users_friends_user_1Tousers: user1Side,
+      users_friends_user_2Tousers: user2Side,
+      ...rest
+    } = row;
     return {
       ...rest,
-      users_friends_user_2Tousers:
-        row.user_1 === user_id ? users_friends_user_2Tousers : users_friends_user_1Tousers,
+      users_friends_user_2Tousers: row.user_1 === user_id ? user2Side : user1Side,
     };
   });
 };
