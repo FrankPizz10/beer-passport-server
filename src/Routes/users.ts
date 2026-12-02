@@ -1,6 +1,11 @@
 import express, { Express, Request, Response } from 'express';
 import { prismaCtx } from '../index';
-import { deleteUser, getAllUserBasicInfo, updateUserEmail } from '../DBclient/userclient';
+import {
+  deleteUser,
+  getAllUserBasicInfo,
+  updateUserEmail,
+  updateUserPrivacy,
+} from '../DBclient/userclient';
 import { checkValidUserName } from '../Utils';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime';
 
@@ -157,6 +162,25 @@ userRoutes.patch('/api/users/email', async (req: Request, res: Response) => {
   } catch (err) {
     res.statusCode = 500;
     return res.json({ Error: 'Something went wrong updating email' });
+  }
+});
+
+// Update own account privacy (private accounts, finding F-4). Only the
+// caller's own flag can change: the target row is always the caller.
+// Switching to private keeps every existing friendship (approved
+// follows); switching to public does not auto-approve pending follow
+// requests, which stay pending until approved or declined.
+userRoutes.put('/api/users/me/privacy', async (req: Request, res: Response) => {
+  if (typeof req.body.private !== 'boolean') {
+    res.statusCode = 400;
+    return res.json({ Error: 'Missing private' });
+  }
+  try {
+    const user = await updateUserPrivacy(parseInt(res.locals.user.id), req.body.private);
+    return res.send(user);
+  } catch (err) {
+    res.statusCode = 500;
+    return res.json({ Error: 'Something went wrong' });
   }
 });
 

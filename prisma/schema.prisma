@@ -513,6 +513,8 @@ model users {
   updated_at                    DateTime        @default(now()) @updatedAt @db.Timestamp(0)
   friends_friends_user_1Tousers friends[]       @relation("friends_user_1Tousers")
   friends_friends_user_2Tousers friends[]       @relation("friends_user_2Tousers")
+  follow_requests_sent          follow_requests[] @relation("follow_requests_requester")
+  follow_requests_received      follow_requests[] @relation("follow_requests_target")
   user_badges                   user_badges[]
   user_beers                    user_beers[]
   notifications                 notifications[]
@@ -603,6 +605,24 @@ model friends {
   @@index([user_2], map: "user_2")
 }
 
+// A pending follow request to a private account (finding F-4). A row
+// means pending and nothing more: approval deletes the row and creates
+// the friends pair; decline (or requester cancel) deletes the row. There
+// is deliberately no status column and no other interpretation of a row:
+// a request is never consent to view the target's activity.
+model follow_requests {
+  id           Int      @id @default(autoincrement())
+  requester_id Int
+  target_id    Int
+  created_at   DateTime @default(now()) @db.Timestamp(0)
+  updated_at   DateTime @default(now()) @db.Timestamp(0)
+  requester    users    @relation("follow_requests_requester", fields: [requester_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_follow_requests_requester_id")
+  target       users    @relation("follow_requests_target", fields: [target_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_follow_requests_target_id")
+
+  @@unique([requester_id, target_id], map: "unique_follow_request_pair")
+  @@index([target_id], map: "fk_follow_requests_target_id_idx")
+}
+
 model notifications {
   id         Int              @id @default(autoincrement())
   user_id    Int
@@ -620,6 +640,7 @@ model notifications {
 enum NotificationType {
   NEW_FRIEND
   BADGE_EARNED
+  FOLLOW_REQUEST
 }
 
 model api_keys {

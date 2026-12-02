@@ -22,7 +22,8 @@ jest.mock('../../src/index', () => ({
     prisma: {
       notifications: { upsert: jest.fn() },
       users: { findUnique: jest.fn(), findMany: jest.fn() },
-      friends: { deleteMany: jest.fn() },
+      friends: { deleteMany: jest.fn(), findFirst: jest.fn() },
+      follow_requests: { deleteMany: jest.fn() },
     },
   },
 }));
@@ -38,7 +39,8 @@ const mockAddFriend = addFriend as unknown as jest.Mock;
 const prisma = prismaCtx.prisma as unknown as {
   notifications: { upsert: jest.Mock };
   users: { findUnique: jest.Mock; findMany: jest.Mock };
-  friends: { deleteMany: jest.Mock };
+  friends: { deleteMany: jest.Mock; findFirst: jest.Mock };
+  follow_requests: { deleteMany: jest.Mock };
 };
 
 let server: Server;
@@ -68,6 +70,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   prisma.notifications.upsert.mockResolvedValue({});
   prisma.users.findUnique.mockResolvedValue(null);
+  // No existing pair: the add flow's pair check (privacy guard) passes.
+  prisma.friends.findFirst.mockResolvedValue(null);
+  prisma.follow_requests.deleteMany.mockResolvedValue({ count: 0 });
 });
 
 describe('POST /api/friends/:user2', () => {
@@ -80,6 +85,14 @@ describe('POST /api/friends/:user2', () => {
   });
 
   it('adds a different user and returns the created friendship', async () => {
+    // The add flow now looks the target up first (privacy check): a
+    // public target with no notification token.
+    prisma.users.findUnique.mockResolvedValue({
+      id: 8,
+      user_name: 'friend',
+      private: false,
+      notification_token: null,
+    });
     mockAddFriend.mockResolvedValue({ id: 42, user_1: 7, user_2: 8 });
     const response = await fetch(`${baseUrl}/api/friends/8`, { method: 'POST' });
     expect(response.status).toBe(200);

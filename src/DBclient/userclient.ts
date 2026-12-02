@@ -383,6 +383,93 @@ export const deleteUser = async (id: string, ctx: Context) => {
   return deletedUser;
 };
 
+export const updateUserPrivacy = async (id: number, isPrivate: boolean) => {
+  // Self-service privacy toggle (finding F-4). Returns the F-3 basic
+  // projection, the same field set other user responses expose. Toggling
+  // touches nothing else: existing friends pairs are approved follows
+  // and survive a switch to private, and pending follow requests stay
+  // pending across a switch to public (no auto-approval).
+  const user = await prismaCtx.prisma.users.update({
+    where: {
+      id: id,
+    },
+    data: {
+      private: isPrivate,
+    },
+    select: {
+      id: true,
+      user_name: true,
+      private: true,
+    },
+  });
+  return user;
+};
+
+// Follow requests (private accounts, finding F-4): a row in
+// follow_requests is a pending request and nothing more. Approval
+// deletes the row and creates the friends pair; decline or requester
+// cancel deletes the row. No status column, and no other code path may
+// treat a request as consent to view the target's activity.
+export const getFollowRequest = async (requester_id: number, target_id: number) => {
+  return prismaCtx.prisma.follow_requests.findUnique({
+    where: {
+      requester_id_target_id: {
+        requester_id: requester_id,
+        target_id: target_id,
+      },
+    },
+  });
+};
+
+export const createFollowRequest = async (requester_id: number, target_id: number) => {
+  // Upsert on the (requester, target) unique key: a repeat request while
+  // one is pending returns the existing row instead of erroring or
+  // creating a duplicate.
+  return prismaCtx.prisma.follow_requests.upsert({
+    where: {
+      requester_id_target_id: {
+        requester_id: requester_id,
+        target_id: target_id,
+      },
+    },
+    update: {},
+    create: {
+      requester_id: requester_id,
+      target_id: target_id,
+    },
+  });
+};
+
+export const deleteFollowRequest = async (requester_id: number, target_id: number) => {
+  return prismaCtx.prisma.follow_requests.deleteMany({
+    where: {
+      requester_id: requester_id,
+      target_id: target_id,
+    },
+  });
+};
+
+export const getPendingFollowRequests = async (target_id: number) => {
+  return prismaCtx.prisma.follow_requests.findMany({
+    where: {
+      target_id: target_id,
+    },
+    orderBy: {
+      created_at: 'asc',
+    },
+    include: {
+      // Same approved field set as the friend projections (finding F-3).
+      requester: {
+        select: {
+          id: true,
+          user_name: true,
+          private: true,
+        },
+      },
+    },
+  });
+};
+
 export const addFriend = async (user1: number, user2: number) => {
   // Normalize pair ordering (QA finding F-6): the PostgreSQL schema carries
   // the check constraint friends_user_order_check (user_1 < user_2), so the
