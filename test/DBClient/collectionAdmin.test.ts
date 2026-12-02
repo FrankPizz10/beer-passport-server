@@ -12,7 +12,7 @@ const collection = {
 
 function fakePrisma(overrides: any = {}) {
   const tx: any = {
-    $queryRaw: jest.fn(async () => []),
+    $queryRawUnsafe: jest.fn(async () => []),
     collections: {
       create: jest.fn(async ({ data }) => ({ id: 3, ...data, retired_at: null })),
       findUnique: jest.fn(async () => collection),
