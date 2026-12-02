@@ -64,6 +64,7 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
       - name: Record release inputs
         run: |
           echo "Migration source: $REVIEWED_SHA" >> "$GITHUB_STEP_SUMMARY"
