@@ -1,0 +1,10 @@
+# Build from the exact reviewed backend commit; publish and deploy by digest.
+FROM node:26-bookworm-slim
+WORKDIR /migration
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY prisma ./prisma
+USER node
+ENTRYPOINT ["./node_modules/.bin/prisma"]
+CMD ["migrate", "deploy", "--schema", "prisma/schema.prisma"]

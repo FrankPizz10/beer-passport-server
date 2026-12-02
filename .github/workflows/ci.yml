@@ -10,6 +10,30 @@ permissions:
   contents: read
 
 jobs:
+  migration-rehearsal:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: beerpassport
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d beerpassport"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build canonical migration image
+        run: docker build -f Dockerfile.migrations -t beerpassport-migrations:ci .
+      - name: Apply and reapply migrations to disposable PostgreSQL
+        env:
+          DATABASE_URL: postgresql://postgres:disposable@127.0.0.1:5432/beerpassport?schema=public
+        run: |
+          docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
+          docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
   build-and-test:
     runs-on: ubuntu-latest
     steps:
