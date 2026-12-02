@@ -290,11 +290,19 @@ export const getUserBadgeCount = async (userId: number): Promise<number> => {
       select: { collection_id: true },
     }),
   ]);
-  const earnedCollectionIds = new Set<number>([
-    ...live.filter(badge => badge.earned).map(badge => badge.collection.id),
-    ...stored.map(badge => badge.collection_id),
-  ]);
-  return earnedCollectionIds.size;
+  const storedEarnedIds = new Set(stored.map(badge => badge.collection_id));
+  const liveEarnedIds = new Set(
+    live.filter(badge => badge.earned).map(badge => badge.collection.id),
+  );
+  const newlyEarnedIds = [...liveEarnedIds].filter(id => !storedEarnedIds.has(id));
+  if (newlyEarnedIds.length > 0) {
+    try {
+      await recordEarnedBadges(userId, newlyEarnedIds);
+    } catch (e) {
+      // Best-effort write-through; counting remains available if persistence fails.
+    }
+  }
+  return new Set([...storedEarnedIds, ...liveEarnedIds]).size;
 };
 
 const getCollectionsAndUserBeers = async (
