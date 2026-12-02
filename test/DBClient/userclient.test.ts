@@ -78,7 +78,10 @@ describe('getFriendsByUserId projection (F-3)', () => {
     await getFriendsByUserId(7);
     expect(prisma.friends.findMany).toHaveBeenCalledTimes(1);
     const args = prisma.friends.findMany.mock.calls[0][0];
-    expect(args.where).toEqual({ user_1: 7 });
+    // Pair symmetry: the query must match rows where the user sits in
+    // either column (this assertion previously pinned { user_1: 7 },
+    // which hid every friendship where the caller was user_2).
+    expect(args.where).toEqual({ OR: [{ user_1: 7 }, { user_2: 7 }] });
     const select = args.include.users_friends_user_2Tousers.select;
     expect(Object.keys(select).sort()).toEqual(['id', 'private', 'user_name']);
     expect(select).toEqual({ id: true, user_name: true, private: true });
@@ -86,6 +89,42 @@ describe('getFriendsByUserId projection (F-3)', () => {
     for (const field of ['email', 'uid', 'age', 'notification_token']) {
       expect(select).not.toHaveProperty(field);
     }
+  });
+});
+
+describe('getFriendsByUserId pair symmetry (response normalization)', () => {
+  it('exposes the other party under users_friends_user_2Tousers for both stored orientations', async () => {
+    const me = { id: 7, user_name: 'me', private: false };
+    const friend = { id: 9, user_name: 'friend', private: true };
+    prisma.friends.findMany.mockResolvedValue([
+      // Caller is user_1: the friend is the user_2 relation.
+      {
+        id: 1,
+        user_1: 7,
+        user_2: 9,
+        users_friends_user_1Tousers: me,
+        users_friends_user_2Tousers: friend,
+      },
+      // Caller is user_2 (legacy reversed storage): the friend is the
+      // user_1 relation, and must still surface in the same nested key
+      // the client reads.
+      {
+        id: 2,
+        user_1: 9,
+        user_2: 7,
+        users_friends_user_1Tousers: friend,
+        users_friends_user_2Tousers: me,
+      },
+    ]);
+    const result = await getFriendsByUserId(7);
+    expect(result).toHaveLength(2);
+    for (const row of result) {
+      expect(row.users_friends_user_2Tousers).toEqual(friend);
+      expect(row).not.toHaveProperty('users_friends_user_1Tousers');
+    }
+    // The rows' own scalars stay truthful about the stored orientation.
+    expect(result[0].user_1).toBe(7);
+    expect(result[1].user_1).toBe(9);
   });
 });
 

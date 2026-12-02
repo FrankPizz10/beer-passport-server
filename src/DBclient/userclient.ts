@@ -284,9 +284,14 @@ const getCollectionProgress = async (user_id: number, collection_id: number) => 
 };
 
 export const getFriendsByUserId = async (user_id: number) => {
-  const friends = await prismaCtx.prisma.friends.findMany({
+  const rows = await prismaCtx.prisma.friends.findMany({
     where: {
-      user_1: user_id,
+      // Pair symmetry: a friendship is one row naming two users, and the
+      // caller can sit in either column. Current rows are stored in
+      // canonical order (user_1 < user_2, friends_user_order_check), and
+      // MySQL-era rows could be stored in either order, so matching only
+      // user_1 would hide every friendship where the caller is user_2.
+      OR: [{ user_1: user_id }, { user_2: user_id }],
     },
     include: {
       // Field-limited projection (QA finding F-3): this used to include the
@@ -296,6 +301,13 @@ export const getFriendsByUserId = async (user_id: number) => {
       // exactly { id, user_name, private }, and FriendScreen reads only id
       // and user_name from this object, so those three fields are the
       // approved set. Do not widen without a client need.
+      users_friends_user_1Tousers: {
+        select: {
+          id: true,
+          user_name: true,
+          private: true,
+        },
+      },
       users_friends_user_2Tousers: {
         select: {
           id: true,
@@ -305,7 +317,21 @@ export const getFriendsByUserId = async (user_id: number) => {
       },
     },
   });
-  return friends;
+  // Normalize to the established response shape: the nested
+  // users_friends_user_2Tousers object always carries the OTHER party of
+  // the pair (the friend), whichever column the caller occupies. The
+  // row's own user_1/user_2 scalars are returned unchanged.
+  return rows.map(row => {
+    const {
+      users_friends_user_1Tousers: user1Side,
+      users_friends_user_2Tousers: user2Side,
+      ...rest
+    } = row;
+    return {
+      ...rest,
+      users_friends_user_2Tousers: row.user_1 === user_id ? user2Side : user1Side,
+    };
+  });
 };
 
 export const deleteUser = async (id: string, ctx: Context) => {
