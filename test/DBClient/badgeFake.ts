@@ -62,17 +62,13 @@ export const createBadgeFake = () => {
     },
     user_beers: {
       findMany: jest.fn(async (args: { where: { user_id: number } }) =>
-        userBeers
-          .filter(b => b.user_id === args.where.user_id)
-          .map(b => ({ beer_id: b.beer_id })),
+        userBeers.filter(b => b.user_id === args.where.user_id).map(b => ({ beer_id: b.beer_id })),
       ),
       findUnique: jest.fn(
-        async (args: {
-          where: { user_id_beer_id: { user_id: number; beer_id: number } };
-        }) => {
-          const { user_id, beer_id } = args.where.user_id_beer_id;
-          return userBeers.find(b => b.user_id === user_id && b.beer_id === beer_id)
-            ? { user_id, beer_id }
+        async (args: { where: { user_id_beer_id: { user_id: number; beer_id: number } } }) => {
+          const { user_id: userId, beer_id: beerId } = args.where.user_id_beer_id;
+          return userBeers.find(b => b.user_id === userId && b.beer_id === beerId)
+            ? { user_id: userId, beer_id: beerId }
             : null;
         },
       ),
@@ -90,8 +86,8 @@ export const createBadgeFake = () => {
         async (args: {
           where: { user_id_collection_id: { user_id: number; collection_id: number } };
         }) => {
-          const { user_id, collection_id } = args.where.user_id_collection_id;
-          return findRow(user_id, collection_id) ?? null;
+          const { user_id: userId, collection_id: collectionId } = args.where.user_id_collection_id;
+          return findRow(userId, collectionId) ?? null;
         },
       ),
       upsert: jest.fn(
@@ -103,8 +99,8 @@ export const createBadgeFake = () => {
           if (flags.failWrites) {
             throw new Error('write failed');
           }
-          const { user_id, collection_id } = args.where.user_id_collection_id;
-          const existing = findRow(user_id, collection_id);
+          const { user_id: userId, collection_id: collectionId } = args.where.user_id_collection_id;
+          const existing = findRow(userId, collectionId);
           if (flags.failNextUpsertWithP2002) {
             flags.failNextUpsertWithP2002 = false;
             if (!existing) {
@@ -141,8 +137,8 @@ export const createBadgeFake = () => {
           if (flags.failWrites) {
             throw new Error('write failed');
           }
-          const { user_id, collection_id } = args.where.user_id_collection_id;
-          const row = findRow(user_id, collection_id);
+          const { user_id: userId, collection_id: collectionId } = args.where.user_id_collection_id;
+          const row = findRow(userId, collectionId);
           if (!row) {
             throw new Error('Record to update not found');
           }
@@ -163,8 +159,7 @@ export const createBadgeFake = () => {
             if (
               row.user_id === args.where.user_id &&
               row.collection_id === args.where.collection_id &&
-              (args.where.earned_at === undefined ||
-                row.earned_at === args.where.earned_at)
+              (args.where.earned_at === undefined || row.earned_at === args.where.earned_at)
             ) {
               Object.assign(row, args.data);
               count += 1;

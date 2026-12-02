@@ -36,21 +36,21 @@ import {
 } from '../../src/DBclient/userBadgeClient';
 
 const USER = 7;
-const IPA_TOUR = {
+const ipaTour = {
   id: 1,
   name: 'IPA Tour',
   difficulty: 2,
   description: 'Drink the IPAs',
   beerIds: [10, 11],
 };
-const STOUT_SET = {
+const stoutSet = {
   id: 2,
   name: 'Stout Set',
   difficulty: 3,
   description: 'Drink the stouts',
   beerIds: [20],
 };
-const EMPTY_COLLECTION = {
+const emptyCollection = {
   id: 3,
   name: 'Empty Shelf',
   difficulty: 1,
@@ -61,9 +61,9 @@ const EMPTY_COLLECTION = {
 beforeEach(() => {
   mockFake.reset();
   jest.clearAllMocks();
-  mockFake.addCollection(IPA_TOUR);
-  mockFake.addCollection(STOUT_SET);
-  mockFake.addCollection(EMPTY_COLLECTION);
+  mockFake.addCollection(ipaTour);
+  mockFake.addCollection(stoutSet);
+  mockFake.addCollection(emptyCollection);
 });
 
 const completeIpaTour = () => {
@@ -76,10 +76,10 @@ describe('earned badges are durable', () => {
     completeIpaTour();
 
     const first = await calculateCollectionProgress(USER);
-    const entry = first.find(b => b.collection.id === IPA_TOUR.id);
+    const entry = first.find(b => b.collection.id === ipaTour.id);
     expect(entry).toMatchObject({ earned: true, progress: 1 });
 
-    const rows = mockFake.rowsFor(USER, IPA_TOUR.id);
+    const rows = mockFake.rowsFor(USER, ipaTour.id);
     expect(rows).toHaveLength(1);
     expect(rows[0].earned).toBe(true);
     expect(rows[0].earned_at).toBeInstanceOf(Date);
@@ -89,7 +89,7 @@ describe('earned badges are durable', () => {
     mockFake.removeBeer(USER, 11);
 
     const second = await calculateCollectionProgress(USER);
-    const kept = second.find(b => b.collection.id === IPA_TOUR.id);
+    const kept = second.find(b => b.collection.id === ipaTour.id);
     expect(kept).toBeDefined();
     expect(kept?.earned).toBe(true);
     expect(kept?.progress).toBe(1);
@@ -101,15 +101,15 @@ describe('earned badges are durable', () => {
     await calculateCollectionProgress(USER);
 
     // A new beer is added to the collection: live progress drops to 2/3.
-    IPA_TOUR.beerIds.push(12);
+    ipaTour.beerIds.push(12);
     try {
       const result = await calculateCollectionProgress(USER);
-      const entry = result.find(b => b.collection.id === IPA_TOUR.id);
+      const entry = result.find(b => b.collection.id === ipaTour.id);
       expect(entry?.earned).toBe(true);
       expect(entry?.progress).toBeCloseTo(2 / 3);
       await expect(getUserBadgeCount(USER)).resolves.toBe(1);
     } finally {
-      IPA_TOUR.beerIds.pop();
+      ipaTour.beerIds.pop();
     }
   });
 
@@ -117,7 +117,7 @@ describe('earned badges are durable', () => {
     mockFake.logBeer(USER, 10);
 
     const result = await calculateCollectionProgress(USER);
-    const entry = result.find(b => b.collection.id === IPA_TOUR.id);
+    const entry = result.find(b => b.collection.id === ipaTour.id);
     expect(entry).toMatchObject({ earned: false, progress: 0.5 });
     expect(mockFake.badges).toHaveLength(0);
     await expect(getUserBadgeCount(USER)).resolves.toBe(0);
@@ -126,14 +126,14 @@ describe('earned badges are durable', () => {
 
 describe('recording is idempotent', () => {
   it('converges on exactly one row across repeated and concurrent calls', async () => {
-    await recordEarnedBadges(USER, [IPA_TOUR.id]);
-    await recordEarnedBadges(USER, [IPA_TOUR.id]);
+    await recordEarnedBadges(USER, [ipaTour.id]);
+    await recordEarnedBadges(USER, [ipaTour.id]);
     await Promise.all([
-      recordEarnedBadges(USER, [IPA_TOUR.id]),
-      recordEarnedBadges(USER, [IPA_TOUR.id]),
-      recordEarnedBadges(USER, [IPA_TOUR.id, IPA_TOUR.id]),
+      recordEarnedBadges(USER, [ipaTour.id]),
+      recordEarnedBadges(USER, [ipaTour.id]),
+      recordEarnedBadges(USER, [ipaTour.id, ipaTour.id]),
     ]);
-    const rows = mockFake.rowsFor(USER, IPA_TOUR.id);
+    const rows = mockFake.rowsFor(USER, ipaTour.id);
     expect(rows).toHaveLength(1);
     expect(rows[0].earned).toBe(true);
     expect(rows[0].earned_at).toBeInstanceOf(Date);
@@ -141,8 +141,8 @@ describe('recording is idempotent', () => {
 
   it('survives the Prisma upsert race (P2002) and still records exactly one row', async () => {
     mockFake.flags.failNextUpsertWithP2002 = true;
-    await expect(recordEarnedBadges(USER, [IPA_TOUR.id])).resolves.not.toThrow();
-    const rows = mockFake.rowsFor(USER, IPA_TOUR.id);
+    await expect(recordEarnedBadges(USER, [ipaTour.id])).resolves.not.toThrow();
+    const rows = mockFake.rowsFor(USER, ipaTour.id);
     expect(rows).toHaveLength(1);
     expect(rows[0].earned).toBe(true);
     expect(rows[0].earned_at).toBeInstanceOf(Date);
@@ -155,14 +155,14 @@ describe('recording is idempotent', () => {
       calculateCollectionProgress(USER),
       getUserBadgeCount(USER),
     ]);
-    expect(mockFake.rowsFor(USER, IPA_TOUR.id)).toHaveLength(1);
+    expect(mockFake.rowsFor(USER, ipaTour.id)).toHaveLength(1);
   });
 
   it('a failing write path does not break reads (write-through is best-effort)', async () => {
     completeIpaTour();
     mockFake.flags.failWrites = true;
     const result = await calculateCollectionProgress(USER);
-    expect(result.find(b => b.collection.id === IPA_TOUR.id)?.earned).toBe(true);
+    expect(result.find(b => b.collection.id === ipaTour.id)?.earned).toBe(true);
     await expect(getUserBadgeCount(USER)).resolves.toBe(1);
   });
 });
@@ -171,8 +171,8 @@ describe('empty collections', () => {
   it('never shows, earns, or crashes on a zero-beer collection', async () => {
     completeIpaTour();
     const result = await calculateCollectionProgress(USER);
-    expect(result.find(b => b.collection.id === EMPTY_COLLECTION.id)).toBeUndefined();
-    expect(mockFake.rowsFor(USER, EMPTY_COLLECTION.id)).toHaveLength(0);
+    expect(result.find(b => b.collection.id === emptyCollection.id)).toBeUndefined();
+    expect(mockFake.rowsFor(USER, emptyCollection.id)).toHaveLength(0);
     await expect(getUserBadgeCount(USER)).resolves.toBe(1);
   });
 });
@@ -182,7 +182,7 @@ describe('pre-existing stored rows are preserved', () => {
     const earnedAt = new Date('2024-05-01T12:00:00Z');
     mockFake.seedBadge({
       user_id: USER,
-      collection_id: STOUT_SET.id,
+      collection_id: stoutSet.id,
       earned: true,
       progress: 1,
       earned_at: earnedAt,
@@ -191,10 +191,10 @@ describe('pre-existing stored rows are preserved', () => {
     });
 
     const result = await calculateCollectionProgress(USER);
-    const entry = result.find(b => b.collection.id === STOUT_SET.id);
+    const entry = result.find(b => b.collection.id === stoutSet.id);
     expect(entry).toMatchObject({ earned: true, progress: 1 });
 
-    const rows = mockFake.rowsFor(USER, STOUT_SET.id);
+    const rows = mockFake.rowsFor(USER, stoutSet.id);
     expect(rows).toHaveLength(1);
     expect(rows[0].earned_at).toEqual(earnedAt);
     expect(rows[0].created_at).toEqual(earnedAt);
@@ -205,7 +205,7 @@ describe('pre-existing stored rows are preserved', () => {
     const created = new Date('2024-01-15T12:00:00Z');
     mockFake.seedBadge({
       user_id: USER,
-      collection_id: IPA_TOUR.id,
+      collection_id: ipaTour.id,
       earned: false,
       progress: 0.5,
       earned_at: null,
@@ -216,7 +216,7 @@ describe('pre-existing stored rows are preserved', () => {
 
     await calculateCollectionProgress(USER);
 
-    const rows = mockFake.rowsFor(USER, IPA_TOUR.id);
+    const rows = mockFake.rowsFor(USER, ipaTour.id);
     expect(rows).toHaveLength(1);
     expect(rows[0].earned).toBe(true);
     expect(rows[0].created_at).toEqual(created);
@@ -226,7 +226,7 @@ describe('pre-existing stored rows are preserved', () => {
   it('count is the union of stored earned and live completions, before and after changes', async () => {
     mockFake.seedBadge({
       user_id: USER,
-      collection_id: STOUT_SET.id,
+      collection_id: stoutSet.id,
       earned: true,
       progress: 1,
       earned_at: new Date('2024-05-01T12:00:00Z'),
