@@ -1,25 +1,63 @@
-name: Beer-Passport-Server/CI
-on: # Controls when the action will run.
-  # Triggers the workflow on push or pull request events but only for the master branch. If you want to trigger the action on other branches, add here
+name: Beer Passport Server CI/CD
+
+on:
   push:
     branches: [master]
   pull_request:
     branches: [master]
-
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
-jobs:
-  build-and-test: #
-    # The type of runner that the job will run on
-    runs-on: ubuntu-20.04
+permissions:
+  contents: read
 
-    # Steps represent a sequence of tasks that will be executed as part of the job
+jobs:
+  ci:
+    name: Lint, build, and test
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v3
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
         with:
           node-version: '18'
-      - name: Build and test backend service
-        run: npm install && npm run lint # && npm run build && npm run test
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Lint changed TypeScript files
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags origin "$BASE_REF"
+            base="origin/$BASE_REF"
+          else
+            base="$EVENT_BEFORE"
+          fi
+          if [[ "$base" =~ ^0+$ ]] || [ -z "$base" ]; then
+            echo "No previous revision available; skipping changed-file lint."
+            exit 0
+          fi
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$base...$SHA" -- '*.ts')
+          if (('${#files[@]}' > 0)); then
+            npx eslint --ext .ts "${files[@]}"
+          else
+            echo "No changed TypeScript files to lint."
+          fi
+      - name: Type-check
+        run: npx tsc --noEmit
+      - name: Tests
+        run: npm test -- --runInBand
+
+  deploy:
+    name: CD placeholder (disabled)
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm deployment is disabled
+        run: echo "CD is intentionally a no-op. No deployment was performed."
