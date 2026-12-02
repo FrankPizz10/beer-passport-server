@@ -1,4 +1,3 @@
-import { prismaCtx } from '..';
 import { Prisma, PrismaClient } from '@prisma/client';
 
 const getDataFromProd = async (filepath: string) => {
@@ -15,10 +14,10 @@ const getDataFromProd = async (filepath: string) => {
   return await response.json();
 };
 
-export const seedDatabase = async () => {
+export const seedDatabase = async (prismaClient: PrismaClient) => {
   console.log('Seeding database...');
   try {
-    await prismaCtx.prisma.$transaction(
+    await prismaClient.$transaction(
       async prisma => {
         await seedBreweries(prisma);
         await seedCategories(prisma);
@@ -36,6 +35,7 @@ export const seedDatabase = async () => {
     console.log('Database seeded...');
   } catch (err) {
     console.error('Error seeding database', err);
+    throw err;
   }
 };
 
@@ -297,4 +297,17 @@ function parseId(id: string): number | undefined {
     return undefined;
   }
   return parseInt(id);
+}
+
+
+// Run only when explicitly invoked after compiling: node dist/src/DBclient/seedDatabase.js
+if (require.main === module) {
+  const prismaClient = new PrismaClient();
+  seedDatabase(prismaClient)
+    .catch(() => {
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await prismaClient.$disconnect();
+    });
 }
