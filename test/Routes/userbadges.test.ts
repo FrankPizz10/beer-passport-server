@@ -13,10 +13,7 @@ import express from 'express';
 import { Server } from 'http';
 import { AddressInfo } from 'net';
 import userbadgeRoutes from '../../src/Routes/userbadges';
-import {
-  calculateCollectionProgress,
-  getUserBadgeCount,
-} from '../../src/DBclient/userBadgeClient';
+import { calculateCollectionProgress, getUserBadgeCount } from '../../src/DBclient/userBadgeClient';
 
 jest.mock('../../src/DBclient/userBadgeClient', () => ({
   calculateCollectionProgress: jest.fn(),
@@ -26,7 +23,7 @@ jest.mock('../../src/DBclient/userBadgeClient', () => ({
 const mockProgress = calculateCollectionProgress as unknown as jest.Mock;
 const mockCount = getUserBadgeCount as unknown as jest.Mock;
 
-const badgeList = [
+const BADGE_LIST = [
   {
     id: 'a'.repeat(64),
     user_id: 7,
@@ -73,7 +70,7 @@ beforeEach(() => {
 
 describe('GET /api/userbadges/', () => {
   it('returns the badge array verbatim for the signed-in user', async () => {
-    mockProgress.mockResolvedValue(badgeList);
+    mockProgress.mockResolvedValue(BADGE_LIST);
     const res = await fetch(`${baseUrl}/api/userbadges/`);
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -122,7 +119,7 @@ describe('GET /api/userbadges/completedcount', () => {
 
 describe('GET /api/userbadges/:id', () => {
   it('returns the badge array for the requested user id', async () => {
-    mockProgress.mockResolvedValue(badgeList);
+    mockProgress.mockResolvedValue(BADGE_LIST);
     const res = await fetch(`${baseUrl}/api/userbadges/42`);
     expect(res.status).toBe(200);
     expect(mockProgress).toHaveBeenCalledWith(42);
