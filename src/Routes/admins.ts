@@ -197,11 +197,15 @@ adminRoutes.post('/admin/collections', async (req: Request, res: Response) => {
     return res.json({ Error: 'Missing required fields' });
   }
   try {
-    const collection = await createCollectionWithHistory(prismaCtx.prisma, {
-      name: req.body.name.trim(),
-      description: req.body.description.trim(),
-      difficulty: Number(req.body.difficulty),
-    }, res.locals.firebaseUid);
+    const collection = await createCollectionWithHistory(
+      prismaCtx.prisma,
+      {
+        name: req.body.name.trim(),
+        description: req.body.description.trim(),
+        difficulty: Number(req.body.difficulty),
+      },
+      res.locals.firebaseUid,
+    );
     return res.send(collection);
   } catch (e) {
     console.log(e);
@@ -213,20 +217,29 @@ adminRoutes.post('/admin/collections', async (req: Request, res: Response) => {
 adminRoutes.put('/admin/collections/:id', async (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (
-    !Number.isSafeInteger(id) || id < 1 ||
-    typeof req.body.name !== 'string' || !req.body.name.trim() ||
-    typeof req.body.description !== 'string' || !req.body.description.trim() ||
-    !Number.isInteger(Number(req.body.difficulty)) || Number(req.body.difficulty) < 1
+    !Number.isSafeInteger(id) ||
+    id < 1 ||
+    typeof req.body.name !== 'string' ||
+    !req.body.name.trim() ||
+    typeof req.body.description !== 'string' ||
+    !req.body.description.trim() ||
+    !Number.isInteger(Number(req.body.difficulty)) ||
+    Number(req.body.difficulty) < 1
   ) {
     res.statusCode = 400;
     return res.json({ Error: 'Missing required fields' });
   }
   try {
-    const collection = await updateCollectionWithHistory(prismaCtx.prisma, id, {
-      name: req.body.name.trim(),
-      description: req.body.description.trim(),
-      difficulty: Number(req.body.difficulty),
-    }, res.locals.firebaseUid);
+    const collection = await updateCollectionWithHistory(
+      prismaCtx.prisma,
+      id,
+      {
+        name: req.body.name.trim(),
+        description: req.body.description.trim(),
+        difficulty: Number(req.body.difficulty),
+      },
+      res.locals.firebaseUid,
+    );
     if (!collection) {
       res.statusCode = 404;
       return res.json({ Error: 'Collection not found' });
@@ -242,13 +255,21 @@ adminRoutes.put('/admin/collections/:id', async (req: Request, res: Response) =>
 adminRoutes.post('/admin/collections/addBeer', async (req: Request, res: Response) => {
   const collectionId = Number(req.body.collection_id);
   const beerId = Number(req.body.beer_id);
-  if (!Number.isSafeInteger(collectionId) || collectionId < 1 || !Number.isSafeInteger(beerId) || beerId < 1) {
+  if (
+    !Number.isSafeInteger(collectionId) ||
+    collectionId < 1 ||
+    !Number.isSafeInteger(beerId) ||
+    beerId < 1
+  ) {
     res.statusCode = 400;
     return res.json({ Error: 'Missing required fields' });
   }
   try {
     const membership = await addBeerToCollectionWithHistory(
-      prismaCtx.prisma, collectionId, beerId, res.locals.firebaseUid,
+      prismaCtx.prisma,
+      collectionId,
+      beerId,
+      res.locals.firebaseUid,
     );
     if (!membership) {
       res.statusCode = 404;
