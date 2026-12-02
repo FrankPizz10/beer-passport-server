@@ -1,6 +1,6 @@
 # Database access review
 
-**Baseline:** `release/2.0` at `672566cb3c088dbce9adde695d232f003d276345` (after private-account PR #51).  
+**Baseline:** `release/2.0` at `936719b48fb254ca9d5d5b6fe062c74e73904363` (includes merged PRs #51, #54, and #57).  
 **Scope:** Prisma constraints and indexes, SQL migrations, and query shapes used by the API and discovery/admin routes. No production database connection or query-plan capture was performed.
 
 ## Constraints and deletion behavior
@@ -34,7 +34,7 @@ The four prefix-overlap indexes are not removed in this review. Schema shape pro
 - User beer logs, friends, notifications, and several legacy admin list routes also use unbounded `findMany` calls. Current data volume and client paging behavior are not confirmed here.
 - Newer discovery and admin catalog list routes use explicit pagination. Category/trending beer requests enforce a maximum result count.
 
-These are open compatibility and scale items. Before changing legacy response shapes, confirm the supported mobile versions, production row counts, and response sizes. Then add cursor/page contracts additively and keep legacy routes until clients have migrated.
+These are open compatibility and scale items. The CTO has chosen additive pagination: add cursor/page contracts on new routes while leaving existing paths, response shapes, and full-list behavior unchanged for older clients. Before implementation, confirm supported mobile versions, production row counts, and response sizes. Keep legacy routes until client adoption and a supported-version cutoff are reviewed.
 
 ## Review result
 
