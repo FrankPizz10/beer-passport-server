@@ -7,6 +7,7 @@ export const getCategories = async () => {
 
 export const getCollections = async () => {
   const collections = await prismaCtx.prisma.collections.findMany({
+    where: { retired_at: null },
     orderBy: {
       updated_at: 'desc',
     },
@@ -18,6 +19,7 @@ export const getCollectionSize = async (collection_id: number) => {
   const collectionSize = await prismaCtx.prisma.collection_beers.count({
     where: {
       collection_id: collection_id,
+      collections: { retired_at: null },
     },
   });
   return collectionSize;

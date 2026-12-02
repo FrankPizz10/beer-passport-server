@@ -48,9 +48,10 @@ export const getBeerById = async (
 };
 
 export const getCollectionById = async (collectionId: number) => {
-  const collections = await prismaCtx.prisma.collections.findUnique({
+  const collections = await prismaCtx.prisma.collections.findFirst({
     where: {
       id: collectionId,
+      retired_at: null,
     },
   });
   return collections;
@@ -60,6 +61,7 @@ export const getBeersByCollectionId = async (collectionId: number) => {
   const beers = await prismaCtx.prisma.collection_beers.findMany({
     where: {
       collection_id: collectionId,
+      collections: { retired_at: null },
       beers: { archived_at: null },
     },
   });
@@ -70,6 +72,7 @@ export const getCollectionsByBeerId = async (beerId: number) => {
   const collections = await prismaCtx.prisma.collection_beers.findMany({
     where: {
       beer_id: beerId,
+      collections: { retired_at: null },
     },
   });
   return collections;
@@ -87,7 +90,12 @@ export const getCollectionBeerByCollectionIdAndBeerId = async (
       },
     },
   });
-  return collectionBeer;
+  if (!collectionBeer) return null;
+  const activeCollection = await prismaCtx.prisma.collections.findFirst({
+    where: { id: collection_id, retired_at: null },
+    select: { id: true },
+  });
+  return activeCollection ? collectionBeer : null;
 };
 
 export const getBeersByBrewery = async (breweryId: number) => {

@@ -228,6 +228,7 @@ export const calcCollectionProgressionForUserBeer = async (
 ): Promise<UserBadge[]> => {
   const [collections, userBeer, userBeers] = await Promise.all([
     client.collections.findMany({
+      where: { retired_at: null },
       include: {
         collection_beers: true,
       },
@@ -282,32 +283,26 @@ export const calcCollectionProgressionForUserBeer = async (
 // Newly detected live completions are recorded (additive write-through),
 // keeping the count and the badge list in agreement.
 export const getUserBadgeCount = async (userId: number): Promise<number> => {
-  const [live, stored] = await Promise.all([computeLiveProgress(userId), getStoredBadges(userId)]);
-
-  const earnedIds = new Set<number>();
-  for (const badge of live) {
-    if (badge.earned) {
-      earnedIds.add(badge.collection.id);
-    }
-  }
-  for (const row of stored) {
-    if (row.earned) {
-      earnedIds.add(row.collection_id);
-    }
-  }
-
-  const newlyEarnedIds = [...earnedIds].filter(
-    collectionId => !stored.some(row => row.collection_id === collectionId && row.earned),
+  const [live, stored] = await Promise.all([
+    computeLiveProgress(userId),
+    prismaCtx.prisma.user_badges.findMany({
+      where: { user_id: userId, earned: true },
+      select: { collection_id: true },
+    }),
+  ]);
+  const storedEarnedIds = new Set(stored.map(badge => badge.collection_id));
+  const liveEarnedIds = new Set(
+    live.filter(badge => badge.earned).map(badge => badge.collection.id),
   );
+  const newlyEarnedIds = [...liveEarnedIds].filter(id => !storedEarnedIds.has(id));
   if (newlyEarnedIds.length > 0) {
     try {
       await recordEarnedBadges(userId, newlyEarnedIds);
     } catch (e) {
-      // Best-effort write-through; see calculateCollectionProgress.
+      // Best-effort write-through; counting remains available if persistence fails.
     }
   }
-
-  return earnedIds.size;
+  return new Set([...storedEarnedIds, ...liveEarnedIds]).size;
 };
 
 const getCollectionsAndUserBeers = async (
@@ -315,6 +310,7 @@ const getCollectionsAndUserBeers = async (
 ): Promise<[typeof collections, typeof userBeers]> => {
   const [collections, userBeers] = await Promise.all([
     prismaCtx.prisma.collections.findMany({
+      where: { retired_at: null },
       include: {
         collection_beers: {
           select: {
