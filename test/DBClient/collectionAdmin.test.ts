@@ -96,7 +96,8 @@ it('retires without deleting the collection or its member list and records the s
   const result = await retireCollectionWithHistory(prisma, 3, 'admin-uid');
   expect(result?.retired_at).toBeInstanceOf(Date);
   expect(tx.collections.update).toHaveBeenCalledWith({
-    where: { id: 3 }, data: { retired_at: expect.any(Date), updated_at: expect.any(Date) },
+    where: { id: 3 },
+    data: { retired_at: expect.any(Date), updated_at: expect.any(Date) },
   });
   expect(tx.collection_beers.findMany).toHaveBeenCalled();
   expect(tx.collection_history_events.create).toHaveBeenCalledWith({
