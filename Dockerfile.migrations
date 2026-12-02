@@ -1,5 +1,7 @@
 # Build from the exact reviewed backend commit; publish and deploy by digest.
 FROM node:26-bookworm-slim
+ARG VCS_REF
+LABEL org.opencontainers.image.revision=$VCS_REF
 WORKDIR /migration
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./

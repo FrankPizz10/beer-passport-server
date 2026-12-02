@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build canonical migration image
-        run: docker build -f Dockerfile.migrations -t beerpassport-migrations:ci .
+        run: docker build --build-arg VCS_REF="$GITHUB_SHA" -f Dockerfile.migrations -t beerpassport-migrations:ci .
       - name: Apply and reapply migrations to disposable PostgreSQL
         env:
           DATABASE_URL: postgresql://postgres:disposable@127.0.0.1:5432/beerpassport?schema=public
