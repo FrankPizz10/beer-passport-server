@@ -19,11 +19,25 @@ firendRoutes.get('/api/friends/:user2', async (req: Request, res: Response) => {
   const friends = await prismaCtx.prisma.users.findMany({
     where: {
       id: parseInt(req.params.user2),
-      friends_friends_user_2Tousers: {
-        some: {
-          user_1: res.locals.user.id,
+      // Pair symmetry: the caller can occupy either column of the stored
+      // pair (canonical order today, either order in MySQL-era rows), so
+      // both orientations must count as friendship.
+      OR: [
+        {
+          friends_friends_user_2Tousers: {
+            some: {
+              user_1: res.locals.user.id,
+            },
+          },
         },
-      },
+        {
+          friends_friends_user_1Tousers: {
+            some: {
+              user_2: res.locals.user.id,
+            },
+          },
+        },
+      ],
     },
     // Field-limited projection (QA finding F-3): without a select this
     // returned complete user rows (email, uid, notification_token). Same
@@ -45,11 +59,24 @@ firendRoutes.get('/api/notfriends', async (req: Request, res: Response) => {
         not: res.locals.user.id,
       },
       NOT: {
-        friends_friends_user_2Tousers: {
-          some: {
-            user_1: res.locals.user.id,
+        // Pair symmetry: exclude users paired with the caller in either
+        // stored orientation, same as the is-friend check above.
+        OR: [
+          {
+            friends_friends_user_2Tousers: {
+              some: {
+                user_1: res.locals.user.id,
+              },
+            },
           },
-        },
+          {
+            friends_friends_user_1Tousers: {
+              some: {
+                user_2: res.locals.user.id,
+              },
+            },
+          },
+        ],
       },
     },
     select: {
@@ -115,8 +142,18 @@ firendRoutes.delete('/api/friends/:user2', async (req: Request, res: Response) =
   }
   const friend = await prismaCtx.prisma.friends.deleteMany({
     where: {
-      user_1: res.locals.user.id,
-      user_2: parseInt(req.params.user2),
+      // Pair symmetry: either party can end the friendship, whichever
+      // column each occupies in the stored pair.
+      OR: [
+        {
+          user_1: res.locals.user.id,
+          user_2: parseInt(req.params.user2),
+        },
+        {
+          user_1: parseInt(req.params.user2),
+          user_2: res.locals.user.id,
+        },
+      ],
     },
   });
   return res.send(friend);
