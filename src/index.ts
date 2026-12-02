@@ -100,7 +100,6 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 
 export const prismaCtx = createContext();
 
-
 export const server = app.listen(PORT, () => {
   console.log(`⚡️[server]: Beer Passport Server is running at http://localhost:${PORT}`);
 });

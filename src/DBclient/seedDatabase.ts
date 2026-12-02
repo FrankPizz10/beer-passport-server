@@ -299,7 +299,6 @@ function parseId(id: string): number | undefined {
   return parseInt(id);
 }
 
-
 // Run only when explicitly invoked after compiling: node dist/src/DBclient/seedDatabase.js
 if (require.main === module) {
   const prismaClient = new PrismaClient();
