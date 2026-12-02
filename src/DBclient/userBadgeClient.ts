@@ -83,8 +83,6 @@ const getStoredBadges = async (userId: number) => {
   });
 };
 
-type StoredBadge = Awaited<ReturnType<typeof getStoredBadges>>[number];
-
 const isUniqueViolation = (e: unknown): boolean =>
   e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 
@@ -167,16 +165,12 @@ export const recordEarnedBadges = async (
 // the user is working on, and detecting a live completion records it
 // (write-through, additive only) so it survives later changes.
 export const calculateCollectionProgress = async (userId: number): Promise<UserBadge[]> => {
-  const [live, stored] = await Promise.all([
-    computeLiveProgress(userId),
-    getStoredBadges(userId),
-  ]);
+  const [live, stored] = await Promise.all([computeLiveProgress(userId), getStoredBadges(userId)]);
   const storedEarned = stored.filter(row => row.earned);
 
   const newlyEarnedIds = live
     .filter(
-      badge =>
-        badge.earned && !storedEarned.some(row => row.collection_id === badge.collection.id),
+      badge => badge.earned && !storedEarned.some(row => row.collection_id === badge.collection.id),
     )
     .map(badge => badge.collection.id);
   if (newlyEarnedIds.length > 0) {
@@ -276,10 +270,7 @@ export const calcCollectionProgressionForUserBeer = async (
 // Newly detected live completions are recorded (additive write-through),
 // keeping the count and the badge list in agreement.
 export const getUserBadgeCount = async (userId: number): Promise<number> => {
-  const [live, stored] = await Promise.all([
-    computeLiveProgress(userId),
-    getStoredBadges(userId),
-  ]);
+  const [live, stored] = await Promise.all([computeLiveProgress(userId), getStoredBadges(userId)]);
 
   const earnedIds = new Set<number>();
   for (const badge of live) {

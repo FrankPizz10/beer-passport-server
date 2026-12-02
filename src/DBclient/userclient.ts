@@ -2,10 +2,7 @@ import { Context } from '../../context';
 import { Prisma } from '@prisma/client';
 import { prismaCtx } from '..';
 import { getCollectionSize } from './gettableinfo';
-import {
-  calcCollectionProgressionForUserBeer,
-  recordEarnedBadges,
-} from './userBadgeClient';
+import { calcCollectionProgressionForUserBeer, recordEarnedBadges } from './userBadgeClient';
 
 export const getAllUsers = async () => {
   const users = await prismaCtx.prisma.users.findMany();
@@ -231,8 +228,7 @@ export const updateUserBadge = async (
     const effectiveProgress = effectiveEarned
       ? Math.max(progress, existing?.progress ?? 0)
       : progress;
-    const earnedAt =
-      effectiveEarned && !existing?.earned_at ? new Date() : undefined;
+    const earnedAt = effectiveEarned && !existing?.earned_at ? new Date() : undefined;
     await ctx.prisma.user_badges.upsert({
       where: {
         user_id_collection_id: {
