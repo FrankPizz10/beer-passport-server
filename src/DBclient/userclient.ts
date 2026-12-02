@@ -2,7 +2,10 @@ import { Context } from '../../context';
 import { Prisma } from '@prisma/client';
 import { prismaCtx } from '..';
 import { getCollectionSize } from './gettableinfo';
-import { calcCollectionProgressionForUserBeer } from './userBadgeClient';
+import {
+  calcCollectionProgressionForUserBeer,
+  recordEarnedBadges,
+} from './userBadgeClient';
 
 export const getAllUsers = async () => {
   const users = await prismaCtx.prisma.users.findMany();
@@ -97,6 +100,22 @@ export const updateOrCreateUserBeer = async (
     const newCompletedBadges = (
       await calcCollectionProgressionForUserBeer(user_id, beer_id)
     ).filter(badge => badge.earned);
+    // Durably record the earned badges before notifying. Recording is
+    // idempotent (keyed by user + collection) so repeated or concurrent
+    // logging converges on one row. A failure here must not break beer
+    // logging or notifications: badge reads also record newly detected
+    // completions (additive write-through), so a missed write is retried
+    // on the next read while membership still shows the completion.
+    if (newCompletedBadges.length > 0) {
+      try {
+        await recordEarnedBadges(
+          user_id,
+          newCompletedBadges.map(badge => badge.collection.id),
+        );
+      } catch (e) {
+        // Best-effort at earn time; see comment above.
+      }
+    }
     newCompletedBadges.forEach(async badge => {
       try {
         const collectionName = (
@@ -196,6 +215,24 @@ export const updateUserBadge = async (
   ctx: Context,
 ) => {
   try {
+    const existing = await ctx.prisma.user_badges.findUnique({
+      where: {
+        user_id_collection_id: {
+          user_id: user_id,
+          collection_id: collection_id,
+        },
+      },
+    });
+    // Earned is a durable fact: a badge already recorded as earned is
+    // never un-earned (or regressed) by a later recalculation, e.g. after
+    // beers are removed from the user's log. earned_at, once set, is
+    // never cleared; it is stamped when the badge first becomes earned.
+    const effectiveEarned = Boolean(existing?.earned) || earned;
+    const effectiveProgress = effectiveEarned
+      ? Math.max(progress, existing?.progress ?? 0)
+      : progress;
+    const earnedAt =
+      effectiveEarned && !existing?.earned_at ? new Date() : undefined;
     await ctx.prisma.user_badges.upsert({
       where: {
         user_id_collection_id: {
@@ -204,15 +241,17 @@ export const updateUserBadge = async (
         },
       },
       update: {
-        earned: earned,
-        progress: progress,
+        earned: effectiveEarned,
+        progress: effectiveProgress,
         updated_at: new Date(),
+        ...(earnedAt ? { earned_at: earnedAt } : {}),
       },
       create: {
         user_id: user_id,
         collection_id: collection_id,
-        earned: earned,
-        progress: progress,
+        earned: effectiveEarned,
+        progress: effectiveProgress,
+        ...(effectiveEarned ? { earned_at: new Date() } : {}),
       },
     });
   } catch (e) {
