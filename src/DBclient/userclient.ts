@@ -1,4 +1,5 @@
 import { Context } from '../../context';
+import { Prisma } from '@prisma/client';
 import { prismaCtx } from '..';
 import { getCollectionSize } from './gettableinfo';
 import { calcCollectionProgressionForUserBeer } from './userBadgeClient';
@@ -57,28 +58,40 @@ export const updateUserEmail = async (uid: string, email: string) => {
   return user;
 };
 
+export class ArchivedBeerError extends Error {
+  constructor() {
+    super('Beer is archived');
+    this.name = 'ArchivedBeerError';
+  }
+}
+
 export const updateOrCreateUserBeer = async (
   user_id: number,
   beer_id: number,
   liked: boolean,
   ctx: Context,
 ) => {
-  const newUserBeer = await ctx.prisma.user_beers.upsert({
-    where: {
-      user_id_beer_id: {
-        user_id: user_id,
-        beer_id: beer_id,
-      },
-    },
-    update: {
-      liked: liked,
-      updated_at: new Date(),
-    },
-    create: {
-      user_id: user_id,
-      beer_id: beer_id,
-      liked: liked,
-    },
+  const newUserBeer = await ctx.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    // Serialize with catalog archive's FOR UPDATE lock. If an archive commits
+    // first, no new history can be created for that beer; existing history can
+    // still be updated and removed by its owner.
+    const rows = await tx.$queryRaw<Array<{ archived_at: Date | null }>>`
+      SELECT archived_at FROM beers WHERE id = ${beer_id} FOR SHARE
+    `;
+    if (!rows.length) {
+      throw new Error('Beer not found');
+    }
+    const existing = await tx.user_beers.findUnique({
+      where: { user_id_beer_id: { user_id, beer_id } },
+    });
+    if (rows[0].archived_at && !existing) {
+      throw new ArchivedBeerError();
+    }
+    return tx.user_beers.upsert({
+      where: { user_id_beer_id: { user_id, beer_id } },
+      update: { liked, updated_at: new Date() },
+      create: { user_id, beer_id, liked },
+    });
   });
   const sendNotifications = async () => {
     const newCompletedBadges = (
@@ -260,7 +273,9 @@ const getCollectionProgress = async (user_id: number, collection_id: number) => 
   let progress = 0;
   for (let i = 0; i < collectionBeers.length; i++) {
     const collectionBeer = collectionBeers[i];
-    const userBeer = userBeers.find(beer => beer.beer_id === collectionBeer.beer_id);
+    const userBeer = userBeers.find(
+      (beer: { beer_id: number }) => beer.beer_id === collectionBeer.beer_id,
+    );
     if (userBeer) {
       progress++;
     }
@@ -269,15 +284,54 @@ const getCollectionProgress = async (user_id: number, collection_id: number) => 
 };
 
 export const getFriendsByUserId = async (user_id: number) => {
-  const friends = await prismaCtx.prisma.friends.findMany({
+  const rows = await prismaCtx.prisma.friends.findMany({
     where: {
-      user_1: user_id,
+      // Pair symmetry: a friendship is one row naming two users, and the
+      // caller can sit in either column. Current rows are stored in
+      // canonical order (user_1 < user_2, friends_user_order_check), and
+      // MySQL-era rows could be stored in either order, so matching only
+      // user_1 would hide every friendship where the caller is user_2.
+      OR: [{ user_1: user_id }, { user_2: user_id }],
     },
     include: {
-      users_friends_user_2Tousers: true,
+      // Field-limited projection (QA finding F-3): this used to include the
+      // complete users row, leaking every friend's email, Firebase uid, age,
+      // and Expo notification_token to anyone who friended them. The mobile
+      // client (beer-passport, Models/SQLData.ts) defines its User type as
+      // exactly { id, user_name, private }, and FriendScreen reads only id
+      // and user_name from this object, so those three fields are the
+      // approved set. Do not widen without a client need.
+      users_friends_user_1Tousers: {
+        select: {
+          id: true,
+          user_name: true,
+          private: true,
+        },
+      },
+      users_friends_user_2Tousers: {
+        select: {
+          id: true,
+          user_name: true,
+          private: true,
+        },
+      },
     },
   });
-  return friends;
+  // Normalize to the established response shape: the nested
+  // users_friends_user_2Tousers object always carries the OTHER party of
+  // the pair (the friend), whichever column the caller occupies. The
+  // row's own user_1/user_2 scalars are returned unchanged.
+  return rows.map(row => {
+    const {
+      users_friends_user_1Tousers: user1Side,
+      users_friends_user_2Tousers: user2Side,
+      ...rest
+    } = row;
+    return {
+      ...rest,
+      users_friends_user_2Tousers: row.user_1 === user_id ? user2Side : user1Side,
+    };
+  });
 };
 
 export const deleteUser = async (id: string, ctx: Context) => {
@@ -290,11 +344,15 @@ export const deleteUser = async (id: string, ctx: Context) => {
 };
 
 export const addFriend = async (user1: number, user2: number) => {
+  // Normalize pair ordering (QA finding F-6): the PostgreSQL schema carries
+  // the check constraint friends_user_order_check (user_1 < user_2), so the
+  // smaller id must always be stored as user_1. Inserting the raw
+  // (caller, target) pair violated the constraint whenever the target's id
+  // was smaller than the caller's, failing with a generic 400.
+  const ordered =
+    user1 < user2 ? { user_1: user1, user_2: user2 } : { user_1: user2, user_2: user1 };
   const friend = await prismaCtx.prisma.friends.create({
-    data: {
-      user_1: user1,
-      user_2: user2,
-    },
+    data: ordered,
   });
   return friend;
 };
