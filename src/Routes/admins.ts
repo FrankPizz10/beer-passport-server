@@ -286,13 +286,21 @@ adminRoutes.post('/admin/collections/addBeer', async (req: Request, res: Respons
 adminRoutes.delete('/admin/collections/deleteBeer', async (req: Request, res: Response) => {
   const collectionId = Number(req.body.collection_id);
   const beerId = Number(req.body.beer_id);
-  if (!Number.isSafeInteger(collectionId) || collectionId < 1 || !Number.isSafeInteger(beerId) || beerId < 1) {
+  if (
+    !Number.isSafeInteger(collectionId) ||
+    collectionId < 1 ||
+    !Number.isSafeInteger(beerId) ||
+    beerId < 1
+  ) {
     res.statusCode = 400;
     return res.json({ Error: 'Missing required fields' });
   }
   try {
     const membership = await removeBeerFromCollectionWithHistory(
-      prismaCtx.prisma, collectionId, beerId, res.locals.firebaseUid,
+      prismaCtx.prisma,
+      collectionId,
+      beerId,
+      res.locals.firebaseUid,
     );
     if (!membership) {
       res.statusCode = 404;
@@ -313,7 +321,11 @@ adminRoutes.delete('/admin/collections/:id', async (req: Request, res: Response)
     return res.json({ Error: 'Invalid collection id' });
   }
   try {
-    const collection = await retireCollectionWithHistory(prismaCtx.prisma, id, res.locals.firebaseUid);
+    const collection = await retireCollectionWithHistory(
+      prismaCtx.prisma,
+      id,
+      res.locals.firebaseUid,
+    );
     if (!collection) {
       res.statusCode = 404;
       return res.json({ Error: 'Collection not found' });
