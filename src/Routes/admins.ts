@@ -2,23 +2,18 @@ import express, { Express, Request, Response } from 'express';
 import { prismaCtx } from '../index';
 import { decodeAdminToken } from '../Middleware/authUsers';
 import { deleteUser, getAllUsers, getUserByUid } from '../DBclient/userclient';
-import { legacyAdminWriteGuard } from '../Middleware/adminWriteGuard';
 import { generateKey, generateSecretHash } from '../Middleware/apiKeys';
 import { admin } from '../Firebase/firebase';
-import {
-  addBeerToCollectionWithHistory,
-  createCollectionWithHistory,
-  removeBeerFromCollectionWithHistory,
-  retireCollectionWithHistory,
-  updateCollectionWithHistory,
-} from '../DBclient/collectionAdmin';
 const adminRoutes: Express = express();
 
 adminRoutes.use('/admin', decodeAdminToken);
 
 // Legacy writes bypass the newer catalog review and owner-approval controls.
 // Keep reads available, but fail closed until equivalent guarded APIs exist.
-adminRoutes.use('/admin', legacyAdminWriteGuard);
+adminRoutes.use('/admin', (req: Request, res: Response, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  return res.status(403).json({ message: 'Legacy admin writes are disabled.' });
+});
 
 adminRoutes.get('/admin', (req: Request, res: Response) => {
   return res.send('Success!');
@@ -170,42 +165,20 @@ adminRoutes.delete('/admin/beers/:id', async (req: Request, res: Response) => {
   }
 });
 
-// Collection management is the one legacy write surface kept available to
-// authenticated admins; its handler records an append-only history event.
-adminRoutes.get('/admin/collections', async (req: Request, res: Response) => {
-  try {
-    const collections = await prismaCtx.prisma.collections.findMany({
-      orderBy: { id: 'desc' },
-    });
-    return res.send(collections);
-  } catch (e) {
-    res.statusCode = 503;
-    return res.json({ Error: 'Error getting collections' });
-  }
-});
-
+// Add a new collection
 adminRoutes.post('/admin/collections', async (req: Request, res: Response) => {
-  if (
-    typeof req.body.name !== 'string' ||
-    !req.body.name.trim() ||
-    typeof req.body.description !== 'string' ||
-    !req.body.description.trim() ||
-    !Number.isInteger(Number(req.body.difficulty)) ||
-    Number(req.body.difficulty) < 1
-  ) {
+  if (!req.body.name || !req.body.description || !req.body.difficulty) {
     res.statusCode = 400;
     return res.json({ Error: 'Missing required fields' });
   }
   try {
-    const collection = await createCollectionWithHistory(
-      prismaCtx.prisma,
-      {
-        name: req.body.name.trim(),
-        description: req.body.description.trim(),
-        difficulty: Number(req.body.difficulty),
+    const collection = await prismaCtx.prisma.collections.create({
+      data: {
+        name: req.body.name,
+        difficulty: parseInt(req.body.difficulty),
+        description: req.body.description,
       },
-      res.locals.firebaseUid,
-    );
+    });
     return res.send(collection);
   } catch (e) {
     console.log(e);
@@ -214,36 +187,30 @@ adminRoutes.post('/admin/collections', async (req: Request, res: Response) => {
   }
 });
 
+// Update a collection
 adminRoutes.put('/admin/collections/:id', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
   if (
-    !Number.isSafeInteger(id) ||
-    id < 1 ||
-    typeof req.body.name !== 'string' ||
-    !req.body.name.trim() ||
-    typeof req.body.description !== 'string' ||
-    !req.body.description.trim() ||
-    !Number.isInteger(Number(req.body.difficulty)) ||
-    Number(req.body.difficulty) < 1
+    !req.body.name ||
+    !req.body.description ||
+    !req.body.difficulty ||
+    !req.params.id ||
+    !parseInt(req.params.id)
   ) {
     res.statusCode = 400;
     return res.json({ Error: 'Missing required fields' });
   }
   try {
-    const collection = await updateCollectionWithHistory(
-      prismaCtx.prisma,
-      id,
-      {
-        name: req.body.name.trim(),
-        description: req.body.description.trim(),
-        difficulty: Number(req.body.difficulty),
+    const collection = await prismaCtx.prisma.collections.update({
+      where: {
+        id: parseInt(req.params.id),
       },
-      res.locals.firebaseUid,
-    );
-    if (!collection) {
-      res.statusCode = 404;
-      return res.json({ Error: 'Collection not found' });
-    }
+      data: {
+        name: req.body.name,
+        difficulty: parseInt(req.body.difficulty),
+        description: req.body.description,
+        updated_at: new Date(),
+      },
+    });
     return res.send(collection);
   } catch (e) {
     console.log(e);
@@ -252,30 +219,31 @@ adminRoutes.put('/admin/collections/:id', async (req: Request, res: Response) =>
   }
 });
 
+// Add a beer to a collection
 adminRoutes.post('/admin/collections/addBeer', async (req: Request, res: Response) => {
-  const collectionId = Number(req.body.collection_id);
-  const beerId = Number(req.body.beer_id);
-  if (
-    !Number.isSafeInteger(collectionId) ||
-    collectionId < 1 ||
-    !Number.isSafeInteger(beerId) ||
-    beerId < 1
-  ) {
+  if (!req.body.collection_id || !req.body.beer_id) {
     res.statusCode = 400;
     return res.json({ Error: 'Missing required fields' });
   }
   try {
-    const membership = await addBeerToCollectionWithHistory(
-      prismaCtx.prisma,
-      collectionId,
-      beerId,
-      res.locals.firebaseUid,
-    );
-    if (!membership) {
-      res.statusCode = 404;
-      return res.json({ Error: 'Active collection not found' });
-    }
-    return res.send(membership);
+    // Add beer to collection
+    const collectionBeer = await prismaCtx.prisma.collection_beers.create({
+      data: {
+        collection_id: parseInt(req.body.collection_id),
+        beer_id: parseInt(req.body.beer_id),
+      },
+    });
+    // Update the updated_at field in the collections table
+    await prismaCtx.prisma.collections.update({
+      where: {
+        id: parseInt(req.body.collection_id),
+      },
+      data: {
+        updated_at: new Date(),
+      },
+    });
+
+    return res.send(collectionBeer);
   } catch (e) {
     console.log(e);
     res.statusCode = 503;
@@ -283,30 +251,22 @@ adminRoutes.post('/admin/collections/addBeer', async (req: Request, res: Respons
   }
 });
 
+// Delete a beer from a collection
 adminRoutes.delete('/admin/collections/deleteBeer', async (req: Request, res: Response) => {
-  const collectionId = Number(req.body.collection_id);
-  const beerId = Number(req.body.beer_id);
-  if (
-    !Number.isSafeInteger(collectionId) ||
-    collectionId < 1 ||
-    !Number.isSafeInteger(beerId) ||
-    beerId < 1
-  ) {
+  if (!req.body.collection_id || !req.body.beer_id) {
     res.statusCode = 400;
     return res.json({ Error: 'Missing required fields' });
   }
   try {
-    const membership = await removeBeerFromCollectionWithHistory(
-      prismaCtx.prisma,
-      collectionId,
-      beerId,
-      res.locals.firebaseUid,
-    );
-    if (!membership) {
-      res.statusCode = 404;
-      return res.json({ Error: 'Active collection membership not found' });
-    }
-    return res.send(membership);
+    const collectionBeer = await prismaCtx.prisma.collection_beers.delete({
+      where: {
+        collection_id_beer_id: {
+          collection_id: parseInt(req.body.collection_id),
+          beer_id: parseInt(req.body.beer_id),
+        },
+      },
+    });
+    return res.send(collectionBeer);
   } catch (e) {
     console.log(e);
     res.statusCode = 503;
@@ -314,27 +274,19 @@ adminRoutes.delete('/admin/collections/deleteBeer', async (req: Request, res: Re
   }
 });
 
+// Delete a collection
 adminRoutes.delete('/admin/collections/:id', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isSafeInteger(id) || id < 1) {
-    res.statusCode = 400;
-    return res.json({ Error: 'Invalid collection id' });
-  }
   try {
-    const collection = await retireCollectionWithHistory(
-      prismaCtx.prisma,
-      id,
-      res.locals.firebaseUid,
-    );
-    if (!collection) {
-      res.statusCode = 404;
-      return res.json({ Error: 'Collection not found' });
-    }
+    const collection = await prismaCtx.prisma.collections.delete({
+      where: {
+        id: parseInt(req.params.id),
+      },
+    });
     return res.send(collection);
   } catch (e) {
     console.log(e);
     res.statusCode = 503;
-    return res.json({ Error: 'Error retiring collection' });
+    return res.json({ Error: 'Error deleting collection' });
   }
 });
 
