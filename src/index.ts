@@ -1,4 +1,4 @@
-import express, { Express, Request, Response } from 'express';
+import express, { Express, NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import bodyParser from 'body-parser';
 import dotenv from 'dotenv';
@@ -54,8 +54,6 @@ app.use(
   }),
 );
 
-app.use(Sentry.Handlers.errorHandler());
-
 app.use(bodyParser.json());
 app.use(cors());
 
@@ -77,6 +75,25 @@ app.use(collectionbeerRoutes);
 app.use(friendRoutes);
 app.use(notificationsRoutes);
 app.use(secureRoutes);
+
+// The Sentry error handler must be registered AFTER every route: error
+// middleware only sees errors that handlers registered before it forward
+// with next(err), so in its old position (before the routes) it could
+// never receive a route error. It captures the error for monitoring and
+// forwards it, which is why the final responder below comes after it:
+// Sentry records, the responder answers.
+app.use(Sentry.Handlers.errorHandler());
+
+// Final error responder: anything that reaches here is an unexpected
+// failure already captured by Sentry above. Answer with a safe generic
+// error in the API's existing style; the raw error, its message, and
+// its stack never reach the client.
+app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+  return res.status(500).json({ Error: 'Something went wrong' });
+});
 
 export const prismaCtx = createContext();
 

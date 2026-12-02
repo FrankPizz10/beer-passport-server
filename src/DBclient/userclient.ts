@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prismaCtx } from '..';
 import { getCollectionSize } from './gettableinfo';
 import { calcCollectionProgressionForUserBeer, recordEarnedBadges } from './userBadgeClient';
+import { getFriendPair } from './privacy';
 
 export const getAllUsers = async () => {
   const users = await prismaCtx.prisma.users.findMany();
@@ -383,16 +384,229 @@ export const deleteUser = async (id: string, ctx: Context) => {
   return deletedUser;
 };
 
-export const addFriend = async (user1: number, user2: number) => {
-  // Normalize pair ordering (QA finding F-6): the PostgreSQL schema carries
-  // the check constraint friends_user_order_check (user_1 < user_2), so the
-  // smaller id must always be stored as user_1. Inserting the raw
-  // (caller, target) pair violated the constraint whenever the target's id
-  // was smaller than the caller's, failing with a generic 400.
+// Serialize on a users row: SELECT ... FOR UPDATE inside a transaction
+// holds the row lock until commit, so a concurrent transaction that
+// locks the same row waits and then reads the committed state. The
+// privacy toggle and the add-friend decision both key on one account's
+// privacy flag, so both lock that account's row first; without this, an
+// add that read "public" could commit a pair after a toggle to private
+// landed, creating an unapproved friendship with a private account.
+// Returns false when no such user exists.
+const lockUserRow = async (tx: Prisma.TransactionClient, userId: number): Promise<boolean> => {
+  const rows = await tx.$queryRaw<Array<{ id: number }>>`
+    SELECT id FROM users WHERE id = ${userId} FOR UPDATE
+  `;
+  return rows.length > 0;
+};
+
+export const updateUserPrivacy = async (id: number, isPrivate: boolean) => {
+  // Self-service privacy toggle (finding F-4). Returns the F-3 basic
+  // projection, the same field set other user responses expose. Toggling
+  // touches nothing else: existing friends pairs are approved follows
+  // and survive a switch to private, and pending follow requests stay
+  // pending across a switch to public (no auto-approval).
+  // The update runs in a transaction that locks the caller's own row
+  // first (see lockUserRow): an add-friend decision against this account
+  // therefore sees either the old or the new flag, never an interleaving.
+  return prismaCtx.prisma.$transaction(async tx => {
+    await lockUserRow(tx, id);
+    return tx.users.update({
+      where: {
+        id: id,
+      },
+      data: {
+        private: isPrivate,
+      },
+      select: {
+        id: true,
+        user_name: true,
+        private: true,
+      },
+    });
+  });
+};
+
+// Follow requests (private accounts, finding F-4): a row in
+// follow_requests is a pending request and nothing more. Approval
+// deletes the row and creates the friends pair; decline or requester
+// cancel deletes the row. No status column, and no other code path may
+// treat a request as consent to view the target's activity.
+export const getFollowRequest = async (requester_id: number, target_id: number) => {
+  return prismaCtx.prisma.follow_requests.findUnique({
+    where: {
+      requester_id_target_id: {
+        requester_id: requester_id,
+        target_id: target_id,
+      },
+    },
+  });
+};
+
+export const createFollowRequest = async (requester_id: number, target_id: number) => {
+  // Upsert on the (requester, target) unique key: a repeat request while
+  // one is pending returns the existing row instead of erroring or
+  // creating a duplicate.
+  return prismaCtx.prisma.follow_requests.upsert({
+    where: {
+      requester_id_target_id: {
+        requester_id: requester_id,
+        target_id: target_id,
+      },
+    },
+    update: {},
+    create: {
+      requester_id: requester_id,
+      target_id: target_id,
+    },
+  });
+};
+
+export const deleteFollowRequest = async (requester_id: number, target_id: number) => {
+  // The deleteMany is the atomic consume that makes decline, cancel,
+  // and approval mutually exclusive: under ReadCommitted, a DELETE
+  // whose target row is locked by a concurrent transaction waits, then
+  // re-evaluates its predicate against the committed state, so the
+  // loser of an approve/decline race affects 0 rows and reports
+  // not-found instead of acting on a request that no longer exists.
+  return prismaCtx.prisma.follow_requests.deleteMany({
+    where: {
+      requester_id: requester_id,
+      target_id: target_id,
+    },
+  });
+};
+
+// Approve a pending follow request: consume the request and create the
+// pair in ONE transaction, so the two commit or roll back together.
+// Returns the pair (the pre-existing one, if the pair was created
+// another way while the request was pending), or null when no request
+// was pending. Approval is the target's consent, so it deliberately
+// does not take the privacy row lock: the deleteMany count is the
+// single point of decision against a racing decline or cancel.
+export const approveFollowRequest = async (requester_id: number, target_id: number) => {
+  return prismaCtx.prisma.$transaction(async tx => {
+    const { count } = await tx.follow_requests.deleteMany({
+      where: {
+        requester_id: requester_id,
+        target_id: target_id,
+      },
+    });
+    if (count === 0) {
+      return null;
+    }
+    const existing = await getFriendPair(target_id, requester_id, tx);
+    return existing ?? (await createFriendPair(tx, target_id, requester_id));
+  });
+};
+
+export const getPendingFollowRequests = async (target_id: number) => {
+  return prismaCtx.prisma.follow_requests.findMany({
+    where: {
+      target_id: target_id,
+    },
+    orderBy: {
+      created_at: 'asc',
+    },
+    include: {
+      // Same approved field set as the friend projections (finding F-3).
+      requester: {
+        select: {
+          id: true,
+          user_name: true,
+          private: true,
+        },
+      },
+    },
+  });
+};
+
+// Insert a friends pair through the given client, normalizing pair
+// ordering (QA finding F-6): the PostgreSQL schema carries the check
+// constraint friends_user_order_check (user_1 < user_2), so the smaller
+// id must always be stored as user_1. Inserting the raw (caller, target)
+// pair violated the constraint whenever the target's id was smaller than
+// the caller's, failing with a generic 400. Shared by addFriend, the
+// add-friend decision, and follow-request approval so every pair is
+// written the same way.
+const createFriendPair = async (client: Prisma.TransactionClient, user1: number, user2: number) => {
   const ordered =
     user1 < user2 ? { user_1: user1, user_2: user2 } : { user_1: user2, user_2: user1 };
-  const friend = await prismaCtx.prisma.friends.create({
+  return client.friends.create({
     data: ordered,
   });
-  return friend;
+};
+
+export const addFriend = async (user1: number, user2: number) => {
+  return createFriendPair(prismaCtx.prisma, user1, user2);
+};
+
+// The add-friend decision (POST /api/friends/:user2) as ONE transaction
+// serialized on the TARGET account's users row (see lockUserRow): the
+// target's privacy flag and notification token are read, the existing
+// pair is checked, and the pair or follow request is written, all under
+// the row lock. A privacy toggle against the same account therefore
+// commits either entirely before or entirely after this decision, so a
+// pair can never be created for an account that has just gone private.
+// The outcome tells the route what to respond and whether a NEW request
+// was created (only a new request notifies; a repeat is idempotent and
+// silent). Notifications and pushes are the route's job, after commit.
+export const addFriendOrFollowRequest = async (callerId: number, targetId: number) => {
+  return prismaCtx.prisma.$transaction(async tx => {
+    const targetExists = await lockUserRow(tx, targetId);
+    if (!targetExists) {
+      return { outcome: 'target-not-found' as const };
+    }
+    const target = await tx.users.findUnique({
+      where: {
+        id: targetId,
+      },
+      select: {
+        id: true,
+        private: true,
+        notification_token: true,
+      },
+    });
+    if (!target) {
+      return { outcome: 'target-not-found' as const };
+    }
+    if (await getFriendPair(callerId, targetId, tx)) {
+      return { outcome: 'already-friends' as const };
+    }
+    if (target.private) {
+      const existing = await tx.follow_requests.findUnique({
+        where: {
+          requester_id_target_id: {
+            requester_id: callerId,
+            target_id: targetId,
+          },
+        },
+      });
+      if (existing) {
+        return {
+          outcome: 'requested' as const,
+          request: existing,
+          created: false,
+          notificationToken: target.notification_token,
+        };
+      }
+      const request = await tx.follow_requests.create({
+        data: {
+          requester_id: callerId,
+          target_id: targetId,
+        },
+      });
+      return {
+        outcome: 'requested' as const,
+        request: request,
+        created: true,
+        notificationToken: target.notification_token,
+      };
+    }
+    const friend = await createFriendPair(tx, callerId, targetId);
+    return {
+      outcome: 'added' as const,
+      friend: friend,
+      notificationToken: target.notification_token,
+    };
+  });
 };

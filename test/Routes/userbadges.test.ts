@@ -19,6 +19,13 @@ jest.mock('../../src/DBclient/userBadgeClient', () => ({
   calculateCollectionProgress: jest.fn(),
   getUserBadgeCount: jest.fn(),
 }));
+// The :id route now consults the privacy guard (finding F-4). These
+// tests pin the legacy wire shapes, so the guard is mocked to allow;
+// real guard behavior is covered in test/Routes/privacy.test.ts and
+// test/DBClient/privacy.test.ts.
+jest.mock('../../src/DBclient/privacy', () => ({
+  canViewUserActivity: jest.fn(() => Promise.resolve(true)),
+}));
 
 const mockProgress = calculateCollectionProgress as unknown as jest.Mock;
 const mockCount = getUserBadgeCount as unknown as jest.Mock;

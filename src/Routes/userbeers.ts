@@ -10,6 +10,7 @@ import {
   updateOrCreateUserBeer,
 } from '../DBclient/userclient';
 import { getBeerById, getTrendingBeers } from '../DBclient/beerclient';
+import { canViewUserActivity } from '../DBclient/privacy';
 
 const userbeerRoutes: Express = express();
 
@@ -90,6 +91,12 @@ userbeerRoutes.get('/api/userbeers/:id', async (req: Request, res: Response) => 
   try {
     const id =
       req.params.id && req.params.id !== 'undefined' ? parseInt(req.params.id) : res.locals.user.id;
+    // Private accounts (finding F-4): another user's beer log is
+    // activity, visible only to the owner and approved follows.
+    if (!(await canViewUserActivity(parseInt(res.locals.user.id), id))) {
+      res.statusCode = 403;
+      return res.json({ Error: 'This account is private' });
+    }
     const beers = await getUserBeersByUserId(id);
     if (!beers) {
       res.statusCode = 404;
@@ -125,6 +132,10 @@ userbeerRoutes.get('/api/triedbeers/:id', async (req: Request, res: Response) =>
   try {
     const id =
       req.params.id && req.params.id !== 'undefined' ? parseInt(req.params.id) : res.locals.user.id;
+    if (!(await canViewUserActivity(parseInt(res.locals.user.id), id))) {
+      res.statusCode = 403;
+      return res.json({ Error: 'This account is private' });
+    }
     const triedBeers = await getTriedBeersByUserId(id);
     if (!triedBeers) {
       res.statusCode = 404;
@@ -142,6 +153,10 @@ userbeerRoutes.get('/api/likedbeers/:id', async (req: Request, res: Response) =>
   try {
     const id =
       req.params.id && req.params.id !== 'undefined' ? parseInt(req.params.id) : res.locals.user.id;
+    if (!(await canViewUserActivity(parseInt(res.locals.user.id), id))) {
+      res.statusCode = 403;
+      return res.json({ Error: 'This account is private' });
+    }
     const likedBeers = await getLikedBeersByUserId(id);
     if (!likedBeers) {
       res.statusCode = 404;

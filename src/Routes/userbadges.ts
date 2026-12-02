@@ -1,5 +1,6 @@
 import express, { Express, Request, Response } from 'express';
 import { calculateCollectionProgress, getUserBadgeCount } from '../DBclient/userBadgeClient';
+import { canViewUserActivity } from '../DBclient/privacy';
 
 const userbadgeRoutes: Express = express();
 
@@ -32,6 +33,12 @@ userbadgeRoutes.get('/api/userbadges/completedcount', async (req: Request, res: 
 // Used to get friends badges
 userbadgeRoutes.get('/api/userbadges/:id', async (req: Request, res: Response) => {
   try {
+    // Private accounts (finding F-4): another user's badge history is
+    // activity, visible only to the owner and approved follows.
+    if (!(await canViewUserActivity(parseInt(res.locals.user.id), parseInt(req.params.id)))) {
+      res.statusCode = 403;
+      return res.json({ Error: 'This account is private' });
+    }
     const userBadges = await calculateCollectionProgress(parseInt(req.params.id));
     if (!userBadges) {
       res.statusCode = 404;
