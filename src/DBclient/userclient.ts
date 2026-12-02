@@ -71,49 +71,54 @@ export const updateOrCreateUserBeer = async (
   liked: boolean,
   ctx: Context,
 ) => {
-  const newUserBeer = await ctx.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    // Serialize with catalog archive's FOR UPDATE lock. If an archive commits
-    // first, no new history can be created for that beer; existing history can
-    // still be updated and removed by its owner.
-    const rows = await tx.$queryRaw<Array<{ archived_at: Date | null }>>`
-      SELECT archived_at FROM beers WHERE id = ${beer_id} FOR SHARE
-    `;
-    if (!rows.length) {
-      throw new Error('Beer not found');
-    }
-    const existing = await tx.user_beers.findUnique({
-      where: { user_id_beer_id: { user_id, beer_id } },
-    });
-    if (rows[0].archived_at && !existing) {
-      throw new ArchivedBeerError();
-    }
-    return tx.user_beers.upsert({
-      where: { user_id_beer_id: { user_id, beer_id } },
-      update: { liked, updated_at: new Date() },
-      create: { user_id, beer_id, liked },
-    });
-  });
-  const sendNotifications = async () => {
-    const newCompletedBadges = (
-      await calcCollectionProgressionForUserBeer(user_id, beer_id)
-    ).filter(badge => badge.earned);
-    // Durably record the earned badges before notifying. Recording is
-    // idempotent (keyed by user + collection) so repeated or concurrent
-    // logging converges on one row. A failure here must not break beer
-    // logging or notifications: badge reads also record newly detected
-    // completions (additive write-through), so a missed write is retried
-    // on the next read while membership still shows the completion.
-    if (newCompletedBadges.length > 0) {
-      try {
+  const { userBeer, completedBadges } = await ctx.prisma.$transaction(
+    async (tx: Prisma.TransactionClient) => {
+      // Serialize with catalog archive's FOR UPDATE lock. If an archive commits
+      // first, no new history can be created for that beer; existing history can
+      // still be updated and removed by its owner.
+      const rows = await tx.$queryRaw<Array<{ archived_at: Date | null }>>`
+        SELECT archived_at FROM beers WHERE id = ${beer_id} FOR SHARE
+      `;
+      if (!rows.length) {
+        throw new Error('Beer not found');
+      }
+      const existing = await tx.user_beers.findUnique({
+        where: { user_id_beer_id: { user_id, beer_id } },
+      });
+      if (rows[0].archived_at && !existing) {
+        throw new ArchivedBeerError();
+      }
+      const userBeer = await tx.user_beers.upsert({
+        where: { user_id_beer_id: { user_id, beer_id } },
+        update: { liked, updated_at: new Date() },
+        create: { user_id, beer_id, liked },
+      });
+      // Completion detection and earned-badge recording run inside the
+      // transaction, on the transaction client, so a beer log that
+      // completes a collection commits together with its badge award or
+      // not at all. Recording is idempotent (keyed by user + collection),
+      // so repeated or concurrent logging converges on one row. A badge
+      // write failure now fails the whole log request atomically instead
+      // of silently losing the award; badge reads still record newly
+      // detected completions (additive write-through) as a backstop.
+      const completedBadges = (
+        await calcCollectionProgressionForUserBeer(user_id, beer_id, tx)
+      ).filter(badge => badge.earned);
+      if (completedBadges.length > 0) {
         await recordEarnedBadges(
           user_id,
-          newCompletedBadges.map(badge => badge.collection.id),
+          completedBadges.map(badge => badge.collection.id),
+          tx,
         );
-      } catch (e) {
-        // Best-effort at earn time; see comment above.
       }
-    }
-    newCompletedBadges.forEach(async badge => {
+      return { userBeer, completedBadges };
+    },
+  );
+  const sendNotifications = async () => {
+    // The earned badges were already recorded durably inside the
+    // transaction above; this block only sends the BADGE_EARNED
+    // notifications for the completions the transaction committed.
+    completedBadges.forEach(async badge => {
       try {
         const collectionName = (
           await ctx.prisma.collections.findUnique({
@@ -145,7 +150,7 @@ export const updateOrCreateUserBeer = async (
     });
   };
   sendNotifications();
-  return newUserBeer;
+  return userBeer;
 };
 
 export const getUserBeersByUserId = async (id: number) => {
