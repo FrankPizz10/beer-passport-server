@@ -49,3 +49,12 @@ jobs:
       - run: npm run build
       - name: Tests
         run: npm test -- --runInBand
+
+  deploy:
+    name: CD placeholder (disabled)
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm deployment is disabled
+        run: echo "CD is intentionally a no-op. No deployment was performed."
