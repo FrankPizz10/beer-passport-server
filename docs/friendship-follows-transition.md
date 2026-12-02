@@ -177,7 +177,32 @@ review screen, per person, by the account owner only.
 | 3. Pairs become approved follows | Preserved exactly | Full, both directions, silently |
 | 4. Hybrid (1 + owner review prompt) | Preserved exactly | Only via the owner's explicit per-person approval |
 
-## (e) Recommendation (awaiting Frank's decision)
+## Decision (Frank, 2026-12-01)
+
+Frank decided: **every legacy user is public, and the behavior is the
+same as when a user switches from public to private on Instagram.**
+
+In Instagram's model, an account that switches from public to private
+keeps its existing followers: they are not removed and do not need to
+re-request. Only new follow requests after the switch require approval.
+Applied here:
+
+- Legacy accounts are public by default. Friendships formed while an
+  account is public stand as approved follows, exactly as followers
+  gained while public stand on Instagram.
+- If a legacy user later switches to private, their existing legacy
+  friendships remain approved follows (grandfathered by the switch
+  semantics, not by a separate exception). New follow requests after
+  the switch require the owner's approval.
+- This adopts the effect of Option 3 for existing pairs, on the stated
+  basis that the relationships were formed while the accounts were
+  public. It supersedes the Option 4 recommendation in section (e).
+- Nothing in this decision changes current behavior by itself:
+  `users.private` is still enforced nowhere (F-4), and any follows
+  implementation must be built to these semantics when enforcement is
+  designed.
+
+## (e) Recommendation (superseded by the decision above)
 
 **Option 4, falling back to Option 1 if the review screen is out of
 scope for the release that introduces private accounts.**
