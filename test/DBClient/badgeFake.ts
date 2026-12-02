@@ -1,9 +1,11 @@
 /**
  * In-memory fake of the Prisma surface used by the badge code
- * (collections, user_beers, user_badges). It implements the real
- * semantics the badge logic depends on: the (user_id, collection_id)
- * unique key on user_badges, upsert create/update branching, and
- * updateMany matching on earned_at IS NULL. No live database.
+ * (collections, user_beers, user_badges, beers, notifications). It
+ * implements the real semantics the badge logic depends on: the
+ * (user_id, collection_id) unique key on user_badges, upsert
+ * create/update branching, updateMany matching on earned_at IS NULL,
+ * and rollback of user_beers / user_badges writes when a $transaction
+ * callback throws. No live database.
  */
 import { Prisma } from '@prisma/client';
 
@@ -28,7 +30,8 @@ export interface FakeBadgeRow {
 
 export const createBadgeFake = () => {
   const collections: FakeCollection[] = [];
-  const userBeers: { user_id: number; beer_id: number }[] = [];
+  const beers: { id: number; archived_at: Date | null }[] = [];
+  const userBeers: { user_id: number; beer_id: number; liked?: boolean }[] = [];
   const badges: FakeBadgeRow[] = [];
   let nextBadgeId = 1;
   const flags = {
@@ -50,6 +53,30 @@ export const createBadgeFake = () => {
     badges.find(r => r.user_id === user_id && r.collection_id === collection_id);
 
   const prisma = {
+    // Tagged-template raw query, as used by the beer-log archive guard:
+    // the beer id is the first interpolated value. Unknown beers return
+    // no rows, mirroring the real query against a missing beer.
+    $queryRaw: jest.fn(async (strings: TemplateStringsArray, beerId: number) => {
+      const beer = beers.find(b => b.id === beerId);
+      return beer ? [{ archived_at: beer.archived_at }] : [];
+    }),
+    // Runs the callback against this same fake (so reads inside the
+    // "transaction" see uncommitted writes, like the real thing) and
+    // restores the pre-transaction snapshot of userBeers, badges, and
+    // nextBadgeId when the callback throws.
+    $transaction: jest.fn(async (callback: (tx: unknown) => Promise<unknown>): Promise<unknown> => {
+      const userBeersSnapshot = userBeers.map(row => ({ ...row }));
+      const badgesSnapshot = badges.map(row => ({ ...row }));
+      const nextBadgeIdSnapshot = nextBadgeId;
+      try {
+        return await callback(prisma);
+      } catch (e) {
+        userBeers.splice(0, userBeers.length, ...userBeersSnapshot);
+        badges.splice(0, badges.length, ...badgesSnapshot);
+        nextBadgeId = nextBadgeIdSnapshot;
+        throw e;
+      }
+    }),
     collections: {
       findMany: jest.fn(async () =>
         collections.map(c => ({
@@ -59,6 +86,13 @@ export const createBadgeFake = () => {
           collection_beers: c.beerIds.map(beer_id => ({ beer_id })),
         })),
       ),
+      findUnique: jest.fn(async (args: { where: { id: number } }) => {
+        const c = collections.find(col => col.id === args.where.id);
+        return c ? { ...collectionShape(c), created_at: null, updated_at: null } : null;
+      }),
+    },
+    notifications: {
+      upsert: jest.fn(async () => ({})),
     },
     user_beers: {
       findMany: jest.fn(async (args: { where: { user_id: number } }) =>
@@ -70,6 +104,38 @@ export const createBadgeFake = () => {
           return userBeers.find(b => b.user_id === userId && b.beer_id === beerId)
             ? { user_id: userId, beer_id: beerId }
             : null;
+        },
+      ),
+      upsert: jest.fn(
+        async (args: {
+          where: { user_id_beer_id: { user_id: number; beer_id: number } };
+          create: { user_id: number; beer_id: number; liked: boolean };
+          update: { liked: boolean; updated_at?: Date };
+        }) => {
+          const { user_id: userId, beer_id: beerId } = args.where.user_id_beer_id;
+          const existing = userBeers.find(b => b.user_id === userId && b.beer_id === beerId);
+          if (existing) {
+            existing.liked = args.update.liked;
+            return existing;
+          }
+          const row = {
+            user_id: args.create.user_id,
+            beer_id: args.create.beer_id,
+            liked: args.create.liked,
+          };
+          userBeers.push(row);
+          return row;
+        },
+      ),
+      delete: jest.fn(
+        async (args: { where: { user_id_beer_id: { user_id: number; beer_id: number } } }) => {
+          const { user_id: userId, beer_id: beerId } = args.where.user_id_beer_id;
+          const index = userBeers.findIndex(b => b.user_id === userId && b.beer_id === beerId);
+          if (index < 0) {
+            throw new Error('Record to delete does not exist');
+          }
+          const [row] = userBeers.splice(index, 1);
+          return row;
         },
       ),
     },
@@ -174,11 +240,15 @@ export const createBadgeFake = () => {
   return {
     prisma,
     collections,
+    beers,
     userBeers,
     badges,
     flags,
     addCollection: (c: FakeCollection) => {
       collections.push(c);
+    },
+    addBeer: (id: number, archived_at: Date | null = null) => {
+      beers.push({ id, archived_at });
     },
     logBeer: (user_id: number, beer_id: number) => {
       if (!userBeers.some(b => b.user_id === user_id && b.beer_id === beer_id)) {
@@ -196,6 +266,7 @@ export const createBadgeFake = () => {
       badges.filter(r => r.user_id === user_id && r.collection_id === collection_id),
     reset: () => {
       collections.length = 0;
+      beers.length = 0;
       userBeers.length = 0;
       badges.length = 0;
       nextBadgeId = 1;

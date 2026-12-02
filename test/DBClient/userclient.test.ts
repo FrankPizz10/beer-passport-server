@@ -151,15 +151,25 @@ describe('updateOrCreateUserBeer archive concurrency guard', () => {
 });
 
 describe('updateOrCreateUserBeer records earned badges durably', () => {
-  // The badge side effects run in the fire-and-forget async block after
-  // the transaction, exactly like the BADGE_EARNED notifications always
-  // have; flush the event loop so it settles before asserting.
+  // Completion detection and badge recording run inside the mocked
+  // $transaction callback, so they settle with the awaited log call. The
+  // BADGE_EARNED notifications still run in the fire-and-forget block
+  // afterwards; flush the event loop so it settles before asserting.
   const flush = async () => {
     await new Promise(resolve => setImmediate(resolve));
     await new Promise(resolve => setImmediate(resolve));
   };
 
-  const runLog = async () => {
+  const completedBadge = {
+    id: 'x'.repeat(64),
+    user_id: 4,
+    earned: true,
+    progress: 1,
+    updated_at: new Date(),
+    collection: { id: 5, name: 'IPA Tour', difficulty: 2, description: '' },
+  };
+
+  const setupTx = () => {
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ archived_at: null }]),
       user_beers: {
@@ -170,45 +180,33 @@ describe('updateOrCreateUserBeer records earned badges durably', () => {
     prisma.$transaction.mockImplementation(async (callback: (transaction: typeof tx) => unknown) =>
       callback(tx),
     );
-    await updateOrCreateUserBeer(4, 9, true, context());
-    await flush();
+    return tx;
   };
 
-  it('records the completed collection when logging completes it', async () => {
-    progression.mockResolvedValue([
-      {
-        id: 'x'.repeat(64),
-        user_id: 4,
-        earned: true,
-        progress: 1,
-        updated_at: new Date(),
-        collection: { id: 5, name: 'IPA Tour', difficulty: 2, description: '' },
-      },
-    ]);
-    await runLog();
+  it('records the completed collection inside the transaction, with the tx client', async () => {
+    const tx = setupTx();
+    progression.mockResolvedValue([completedBadge]);
+    await updateOrCreateUserBeer(4, 9, true, context());
+    await flush();
+    expect(progression).toHaveBeenCalledWith(4, 9, tx);
     expect(recordBadges).toHaveBeenCalledTimes(1);
-    expect(recordBadges).toHaveBeenCalledWith(4, [5]);
+    expect(recordBadges).toHaveBeenCalledWith(4, [5], tx);
   });
 
   it('records nothing when no collection is completed', async () => {
+    const tx = setupTx();
     progression.mockResolvedValue([]);
-    await runLog();
+    await updateOrCreateUserBeer(4, 9, true, context());
+    await flush();
+    expect(progression).toHaveBeenCalledWith(4, 9, tx);
     expect(recordBadges).not.toHaveBeenCalled();
   });
 
-  it('still logs the beer when badge recording fails', async () => {
-    progression.mockResolvedValue([
-      {
-        id: 'x'.repeat(64),
-        user_id: 4,
-        earned: true,
-        progress: 1,
-        updated_at: new Date(),
-        collection: { id: 5, name: 'IPA Tour', difficulty: 2, description: '' },
-      },
-    ]);
+  it('fails the beer log when badge recording fails', async () => {
+    setupTx();
+    progression.mockResolvedValue([completedBadge]);
     recordBadges.mockRejectedValue(new Error('db down'));
-    await expect(runLog()).resolves.not.toThrow();
+    await expect(updateOrCreateUserBeer(4, 9, true, context())).rejects.toThrow('db down');
   });
 });
 
