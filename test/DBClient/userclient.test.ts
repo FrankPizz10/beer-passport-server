@@ -18,8 +18,12 @@ import {
   ArchivedBeerError,
   getFriendsByUserId,
   updateOrCreateUserBeer,
+  updateUserBadge,
 } from '../../src/DBclient/userclient';
-import { calcCollectionProgressionForUserBeer } from '../../src/DBclient/userBadgeClient';
+import {
+  calcCollectionProgressionForUserBeer,
+  recordEarnedBadges,
+} from '../../src/DBclient/userBadgeClient';
 import { Context } from '../../context';
 import { prismaCtx } from '../../src/index';
 
@@ -27,6 +31,8 @@ jest.mock('../../src/index', () => ({
   prismaCtx: {
     prisma: {
       friends: { create: jest.fn(), findMany: jest.fn() },
+      collections: { findUnique: jest.fn() },
+      notifications: { upsert: jest.fn() },
       $transaction: jest.fn(),
     },
   },
@@ -36,13 +42,17 @@ jest.mock('../../src/DBclient/gettableinfo', () => ({
 }));
 jest.mock('../../src/DBclient/userBadgeClient', () => ({
   calcCollectionProgressionForUserBeer: jest.fn(),
+  recordEarnedBadges: jest.fn(),
 }));
 
 const prisma = prismaCtx.prisma as unknown as {
   friends: { create: jest.Mock; findMany: jest.Mock };
+  collections: { findUnique: jest.Mock };
+  notifications: { upsert: jest.Mock };
   $transaction: jest.Mock;
 };
 const progression = calcCollectionProgressionForUserBeer as jest.Mock;
+const recordBadges = recordEarnedBadges as unknown as jest.Mock;
 const context = (): Context =>
   ({
     prisma: prisma as unknown as Context['prisma'],
@@ -51,6 +61,9 @@ const context = (): Context =>
 beforeEach(() => {
   jest.clearAllMocks();
   progression.mockResolvedValue([]);
+  recordBadges.mockResolvedValue(undefined);
+  prisma.collections.findUnique.mockResolvedValue({ id: 5, name: 'IPA Tour' });
+  prisma.notifications.upsert.mockResolvedValue({});
 });
 
 describe('addFriend ordering normalization (F-6)', () => {
@@ -173,5 +186,107 @@ describe('updateOrCreateUserBeer archive concurrency guard', () => {
   it('allows an existing history row to be updated after the beer is archived', async () => {
     const { tx } = await run(true, true);
     expect(tx.user_beers.upsert).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('updateOrCreateUserBeer records earned badges durably', () => {
+  // Completion detection and badge recording run inside the mocked
+  // $transaction callback, so they settle with the awaited log call. The
+  // BADGE_EARNED notifications still run in the fire-and-forget block
+  // afterwards; flush the event loop so it settles before asserting.
+  const flush = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+  };
+
+  const completedBadge = {
+    id: 'x'.repeat(64),
+    user_id: 4,
+    earned: true,
+    progress: 1,
+    updated_at: new Date(),
+    collection: { id: 5, name: 'IPA Tour', difficulty: 2, description: '' },
+  };
+
+  const setupTx = () => {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ archived_at: null }]),
+      user_beers: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn().mockResolvedValue({ user_id: 4, beer_id: 9, liked: true }),
+      },
+    };
+    prisma.$transaction.mockImplementation(async (callback: (transaction: typeof tx) => unknown) =>
+      callback(tx),
+    );
+    return tx;
+  };
+
+  it('records the completed collection inside the transaction, with the tx client', async () => {
+    const tx = setupTx();
+    progression.mockResolvedValue([completedBadge]);
+    await updateOrCreateUserBeer(4, 9, true, context());
+    await flush();
+    expect(progression).toHaveBeenCalledWith(4, 9, tx);
+    expect(recordBadges).toHaveBeenCalledTimes(1);
+    expect(recordBadges).toHaveBeenCalledWith(4, [5], tx);
+  });
+
+  it('records nothing when no collection is completed', async () => {
+    const tx = setupTx();
+    progression.mockResolvedValue([]);
+    await updateOrCreateUserBeer(4, 9, true, context());
+    await flush();
+    expect(progression).toHaveBeenCalledWith(4, 9, tx);
+    expect(recordBadges).not.toHaveBeenCalled();
+  });
+
+  it('fails the beer log when badge recording fails', async () => {
+    setupTx();
+    progression.mockResolvedValue([completedBadge]);
+    recordBadges.mockRejectedValue(new Error('db down'));
+    await expect(updateOrCreateUserBeer(4, 9, true, context())).rejects.toThrow('db down');
+  });
+});
+
+describe('updateUserBadge never un-earns a stored badge', () => {
+  const badgeCtx = (existing: object | null) => {
+    const upsert = jest.fn().mockResolvedValue({});
+    const ctx = {
+      prisma: {
+        user_badges: {
+          findUnique: jest.fn().mockResolvedValue(existing),
+          upsert,
+        },
+        collections: { findUnique: jest.fn().mockResolvedValue({ id: 5, name: 'IPA Tour' }) },
+        notifications: { upsert: jest.fn().mockResolvedValue({}) },
+      },
+    } as unknown as Context;
+    return { ctx, upsert };
+  };
+
+  it('keeps earned=true and the original earned_at when a recalculation reports not earned', async () => {
+    const earnedAt = new Date('2024-05-01T12:00:00Z');
+    const { ctx, upsert } = badgeCtx({
+      user_id: 4,
+      collection_id: 5,
+      earned: true,
+      progress: 1,
+      earned_at: earnedAt,
+    });
+    await updateUserBadge(4, 5, false, 0.25, ctx);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    const args = upsert.mock.calls[0][0];
+    expect(args.update.earned).toBe(true);
+    expect(args.update.progress).toBe(1);
+    expect(args.update).not.toHaveProperty('earned_at');
+  });
+
+  it('stamps earned_at when a badge first becomes earned', async () => {
+    const { ctx, upsert } = badgeCtx(null);
+    await updateUserBadge(4, 5, true, 1, ctx);
+    const args = upsert.mock.calls[0][0];
+    expect(args.create.earned).toBe(true);
+    expect(args.create.earned_at).toBeInstanceOf(Date);
   });
 });

@@ -2,7 +2,7 @@ import { Context } from '../../context';
 import { Prisma } from '@prisma/client';
 import { prismaCtx } from '..';
 import { getCollectionSize } from './gettableinfo';
-import { calcCollectionProgressionForUserBeer } from './userBadgeClient';
+import { calcCollectionProgressionForUserBeer, recordEarnedBadges } from './userBadgeClient';
 
 export const getAllUsers = async () => {
   const users = await prismaCtx.prisma.users.findMany();
@@ -71,33 +71,54 @@ export const updateOrCreateUserBeer = async (
   liked: boolean,
   ctx: Context,
 ) => {
-  const newUserBeer = await ctx.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    // Serialize with catalog archive's FOR UPDATE lock. If an archive commits
-    // first, no new history can be created for that beer; existing history can
-    // still be updated and removed by its owner.
-    const rows = await tx.$queryRaw<Array<{ archived_at: Date | null }>>`
-      SELECT archived_at FROM beers WHERE id = ${beer_id} FOR SHARE
-    `;
-    if (!rows.length) {
-      throw new Error('Beer not found');
-    }
-    const existing = await tx.user_beers.findUnique({
-      where: { user_id_beer_id: { user_id, beer_id } },
-    });
-    if (rows[0].archived_at && !existing) {
-      throw new ArchivedBeerError();
-    }
-    return tx.user_beers.upsert({
-      where: { user_id_beer_id: { user_id, beer_id } },
-      update: { liked, updated_at: new Date() },
-      create: { user_id, beer_id, liked },
-    });
-  });
+  const { userBeer, completedBadges } = await ctx.prisma.$transaction(
+    async (tx: Prisma.TransactionClient) => {
+      // Serialize with catalog archive's FOR UPDATE lock. If an archive commits
+      // first, no new history can be created for that beer; existing history can
+      // still be updated and removed by its owner.
+      const rows = await tx.$queryRaw<Array<{ archived_at: Date | null }>>`
+        SELECT archived_at FROM beers WHERE id = ${beer_id} FOR SHARE
+      `;
+      if (!rows.length) {
+        throw new Error('Beer not found');
+      }
+      const existing = await tx.user_beers.findUnique({
+        where: { user_id_beer_id: { user_id, beer_id } },
+      });
+      if (rows[0].archived_at && !existing) {
+        throw new ArchivedBeerError();
+      }
+      const userBeer = await tx.user_beers.upsert({
+        where: { user_id_beer_id: { user_id, beer_id } },
+        update: { liked, updated_at: new Date() },
+        create: { user_id, beer_id, liked },
+      });
+      // Completion detection and earned-badge recording run inside the
+      // transaction, on the transaction client, so a beer log that
+      // completes a collection commits together with its badge award or
+      // not at all. Recording is idempotent (keyed by user + collection),
+      // so repeated or concurrent logging converges on one row. A badge
+      // write failure now fails the whole log request atomically instead
+      // of silently losing the award; badge reads still record newly
+      // detected completions (additive write-through) as a backstop.
+      const completedBadges = (
+        await calcCollectionProgressionForUserBeer(user_id, beer_id, tx)
+      ).filter(badge => badge.earned);
+      if (completedBadges.length > 0) {
+        await recordEarnedBadges(
+          user_id,
+          completedBadges.map(badge => badge.collection.id),
+          tx,
+        );
+      }
+      return { userBeer, completedBadges };
+    },
+  );
   const sendNotifications = async () => {
-    const newCompletedBadges = (
-      await calcCollectionProgressionForUserBeer(user_id, beer_id)
-    ).filter(badge => badge.earned);
-    newCompletedBadges.forEach(async badge => {
+    // The earned badges were already recorded durably inside the
+    // transaction above; this block only sends the BADGE_EARNED
+    // notifications for the completions the transaction committed.
+    completedBadges.forEach(async badge => {
       try {
         const collectionName = (
           await ctx.prisma.collections.findUnique({
@@ -129,7 +150,7 @@ export const updateOrCreateUserBeer = async (
     });
   };
   sendNotifications();
-  return newUserBeer;
+  return userBeer;
 };
 
 export const getUserBeersByUserId = async (id: number) => {
@@ -196,6 +217,23 @@ export const updateUserBadge = async (
   ctx: Context,
 ) => {
   try {
+    const existing = await ctx.prisma.user_badges.findUnique({
+      where: {
+        user_id_collection_id: {
+          user_id: user_id,
+          collection_id: collection_id,
+        },
+      },
+    });
+    // Earned is a durable fact: a badge already recorded as earned is
+    // never un-earned (or regressed) by a later recalculation, e.g. after
+    // beers are removed from the user's log. earned_at, once set, is
+    // never cleared; it is stamped when the badge first becomes earned.
+    const effectiveEarned = Boolean(existing?.earned) || earned;
+    const effectiveProgress = effectiveEarned
+      ? Math.max(progress, existing?.progress ?? 0)
+      : progress;
+    const earnedAt = effectiveEarned && !existing?.earned_at ? new Date() : undefined;
     await ctx.prisma.user_badges.upsert({
       where: {
         user_id_collection_id: {
@@ -204,15 +242,17 @@ export const updateUserBadge = async (
         },
       },
       update: {
-        earned: earned,
-        progress: progress,
+        earned: effectiveEarned,
+        progress: effectiveProgress,
         updated_at: new Date(),
+        ...(earnedAt ? { earned_at: earnedAt } : {}),
       },
       create: {
         user_id: user_id,
         collection_id: collection_id,
-        earned: earned,
-        progress: progress,
+        earned: effectiveEarned,
+        progress: effectiveProgress,
+        ...(effectiveEarned ? { earned_at: new Date() } : {}),
       },
     });
   } catch (e) {

@@ -563,6 +563,11 @@ model user_badges {
   collection_id Int
   earned        Boolean     @default(false)
   progress      Float       @default(0)
+  // When the badge was first earned. Nullable because rows written before
+  // migration 20261201000001_badge_earned_at may not carry it; that
+  // migration backfills it from created_at for rows already marked earned.
+  // Earned is a durable fact: once earned_at is set it is never cleared.
+  earned_at     DateTime?   @db.Timestamp(0)
   created_at    DateTime    @default(now()) @db.Timestamp(0)
   updated_at    DateTime    @default(now()) @db.Timestamp(0)
   users         users       @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_user_badges_user_id")
