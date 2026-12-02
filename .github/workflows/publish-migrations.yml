@@ -1,0 +1,70 @@
+name: Publish reviewed migration image
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full reviewed release/2.0 HEAD commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+  packages: write
+concurrency:
+  group: migration-image-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/release/2.0'
+    runs-on: ubuntu-latest
+    environment: migration-publisher
+    env:
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      IMAGE: 149290600858.dkr.ecr.us-east-1.amazonaws.com/beerpassport-server-migrations
+      AWS_REGION: us-east-1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify reviewed source and workflow identity
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_REF" == refs/heads/release/2.0 ]]
+          [[ "$REVIEWED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$REVIEWED_SHA" ]]
+          git merge-base --is-ancestor "$REVIEWED_SHA" refs/remotes/origin/release/2.0
+          test -z "$(git status --porcelain)"
+          test -f Dockerfile.migrations
+      - name: Configure scoped AWS publishing identity
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.BP_MIGRATION_PUBLISH_ROLE_ARN }}
+          aws-region: us-east-1
+          allowed-account-ids: '149290600858'
+      - name: Verify immutable repository and log in
+        run: |
+          set -euo pipefail
+          test "$(aws ecr describe-repositories --repository-names beerpassport-server-migrations --query 'repositories[0].imageTagMutability' --output text)" = IMMUTABLE
+          aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin "${IMAGE%%/*}"
+      - name: Build and publish reviewed image
+        id: image
+        run: |
+          set -euo pipefail
+          docker build --build-arg VCS_REF="$REVIEWED_SHA" -f Dockerfile.migrations -t "$IMAGE:$REVIEWED_SHA" .
+          docker push "$IMAGE:$REVIEWED_SHA"
+          digest="$(aws ecr describe-images --repository-name beerpassport-server-migrations --image-ids "imageTag=$REVIEWED_SHA" --query 'imageDetails[0].imageDigest' --output text)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest exact published digest
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+      - name: Record release inputs
+        run: |
+          echo "Migration source: $REVIEWED_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Migration digest: ${{ steps.image.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
