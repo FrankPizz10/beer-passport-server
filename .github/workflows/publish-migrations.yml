@@ -43,7 +43,8 @@ jobs:
         with:
           role-to-assume: ${{ vars.BP_MIGRATION_PUBLISH_ROLE_ARN }}
           aws-region: us-east-1
-          allowed-account-ids: '149290600858'
+      - name: Verify AWS account
+        run: test "$(aws sts get-caller-identity --query Account --output text)" = '149290600858'
       - name: Verify immutable repository and log in
         run: |
           set -euo pipefail
