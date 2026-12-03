@@ -39,7 +39,7 @@ jobs:
           test -z "$(git status --porcelain)"
           test -f Dockerfile.migrations
       - name: Configure scoped AWS publishing identity
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.BP_MIGRATION_PUBLISH_ROLE_ARN }}
           aws-region: us-east-1
