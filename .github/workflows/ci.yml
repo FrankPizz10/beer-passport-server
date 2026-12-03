@@ -10,7 +10,45 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - id: detect
+        name: Detect documentation-only changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          docs_only=false
+
+          if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "push" ]] && \
+             [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            mapfile -t changed_files < <(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+            if (("${#changed_files[@]}" > 0)); then
+              docs_only=true
+              for file in "${changed_files[@]}"; do
+                case "$file" in
+                  *.md|*.mdx|docs/*) ;;
+                  *) docs_only=false; break ;;
+                esac
+              done
+            fi
+          fi
+
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "Documentation-only change: $docs_only"
+
   migration-rehearsal:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -34,7 +72,10 @@ jobs:
         run: |
           docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
           docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
+
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -65,7 +106,7 @@ jobs:
             exit 0
           fi
           mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$base...$SHA" -- '*.ts')
-          if ((${#files[@]} > 0)); then
+          if (("${#files[@]}" > 0)); then
             npx eslint --ext .ts "${files[@]}"
           else
             echo "No changed TypeScript files to lint."
