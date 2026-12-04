@@ -29,6 +29,23 @@ const isRegistrationRequest = (req: Request): boolean => {
   return path === '/users' || path === '/api/users';
 };
 
+// GET /api/userbyuid is the self-profile read: its handler takes no uid
+// from the client and can only ever return the CALLER's own row (it
+// looks the row up by the authenticated identity). A verified identity
+// with no database row must be able to reach it so the handler can
+// answer an unambiguous 404 ("no profile yet") instead of the
+// middleware's 401 — the mobile client cannot otherwise distinguish
+// "profile missing, route to profile completion" from "token invalid"
+// (P0.9 review finding 1). Same mounting rule as registration: the
+// middleware is mounted at '/api', so req.path is '/userbyuid' there;
+// unmounted it is '/api/userbyuid'. No other route is exempted, and
+// the read can never expose another user's existence or data.
+const isSelfProfileReadRequest = (req: Request): boolean => {
+  if (req.method !== 'GET') return false;
+  const path = (req.path || '').replace(/\/+$/, '');
+  return path === '/userbyuid' || path === '/api/userbyuid';
+};
+
 export const decodeUserToken = async (req: Request, res: Response, next: NextFunction) => {
   if (!req.headers.authorization) {
     res.statusCode = 401;
@@ -71,9 +88,12 @@ export const decodeUserToken = async (req: Request, res: Response, next: NextFun
   }
   if (!user) {
     // Verified Firebase identity with no database row. Registration is the
-    // only route allowed through in this state; every other /api route gets
-    // a clean 401 instead of a null res.locals.user (QA finding F-8).
-    if (isRegistrationRequest(req)) {
+    // only WRITE route allowed through in this state; the self-profile
+    // read (GET /api/userbyuid) is also allowed through so its handler
+    // can answer 404 for the caller's own missing profile (P0.9 review
+    // finding 1). Every other /api route gets a clean 401 instead of a
+    // null res.locals.user (QA finding F-8).
+    if (isRegistrationRequest(req) || isSelfProfileReadRequest(req)) {
       res.locals.user = null;
       return next();
     }

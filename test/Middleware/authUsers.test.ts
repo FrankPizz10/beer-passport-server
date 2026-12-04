@@ -4,7 +4,9 @@
  * Firebase token verification and the database are mocked: no network, no
  * live DB. Covers the status-code contract introduced by Phase 0:
  *   401 missing / malformed / invalid / expired credentials
- *   401 verified identity with no database row (QA F-8; registration exempt)
+ *   401 verified identity with no database row (QA F-8; registration and
+ *       the self-profile read exempt — the read's handler answers 404
+ *       for the caller's own missing profile, P0.9 review finding 1)
  *   403 authenticated but insufficient role (non-admin on admin routes)
  *   500 genuine internal errors
  *   revoked and expired API keys rejected (QA F-2)
@@ -177,6 +179,67 @@ describe('decodeUserToken', () => {
     });
     await decodeUserToken(unmounted.req, unmounted.res, unmounted.next);
     expect(unmounted.next).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a verified rowless identity through for GET /userbyuid so the handler can answer 404 (P0.9 F-1)', async () => {
+    mockVerifyIdToken.mockResolvedValue({ uid: 'firebase-uid-9', user_id: 'firebase-uid-9' });
+    mockGetUserByUid.mockResolvedValue(null);
+    // Mounted at '/api' in src/index.ts, so req.path is '/userbyuid'.
+    const mounted = makeReqRes({ authorization: 'Bearer good', method: 'GET', path: '/userbyuid' });
+    await decodeUserToken(mounted.req, mounted.res, mounted.next);
+    expect(mounted.next).toHaveBeenCalledTimes(1);
+    expect(mounted.res.locals.user).toBeNull();
+    expect(mounted.res.locals.firebaseUid).toBe('firebase-uid-9');
+    // Unmounted form, '/api/userbyuid/', behaves the same.
+    const unmounted = makeReqRes({
+      authorization: 'Bearer good',
+      method: 'GET',
+      path: '/api/userbyuid/',
+    });
+    await decodeUserToken(unmounted.req, unmounted.res, unmounted.next);
+    expect(unmounted.next).toHaveBeenCalledTimes(1);
+    expect(unmounted.res.locals.user).toBeNull();
+  });
+
+  it('still returns 401 for a rowless identity on a non-GET request to the userbyuid path', async () => {
+    mockVerifyIdToken.mockResolvedValue({ uid: 'firebase-uid-9', user_id: 'firebase-uid-9' });
+    mockGetUserByUid.mockResolvedValue(null);
+    const { req, res, next } = makeReqRes({
+      authorization: 'Bearer good',
+      method: 'POST',
+      path: '/userbyuid',
+    });
+    await decodeUserToken(req, res, next);
+    expect(res.statusCode).toBe(401);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('still returns 401 for a rowless identity on other GET routes (the exemption is route-narrow)', async () => {
+    mockVerifyIdToken.mockResolvedValue({ uid: 'firebase-uid-9', user_id: 'firebase-uid-9' });
+    mockGetUserByUid.mockResolvedValue(null);
+    const { req, res, next } = makeReqRes({
+      authorization: 'Bearer good',
+      method: 'GET',
+      path: '/users',
+    });
+    await decodeUserToken(req, res, next);
+    expect(res.statusCode).toBe(401);
+    expect(res.body).toEqual({ message: 'Unauthorized' });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('returns 401 for an invalid token even on the self-profile read', async () => {
+    mockVerifyIdToken.mockRejectedValue(authError('auth/argument-error'));
+    const { req, res, next } = makeReqRes({
+      authorization: 'Bearer garbage',
+      method: 'GET',
+      path: '/userbyuid',
+    });
+    await decodeUserToken(req, res, next);
+    expect(res.statusCode).toBe(401);
+    expect(res.body).toEqual({ message: 'Unauthorized' });
+    expect(next).not.toHaveBeenCalled();
+    expect(mockGetUserByUid).not.toHaveBeenCalled();
   });
 
   it('returns 500 when the user lookup itself fails (database error)', async () => {
