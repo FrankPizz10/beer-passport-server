@@ -48,6 +48,9 @@ writer URL or migration credentials. The app startup checks PostgreSQL and
 the public `/health` endpoint reports only whether a trivial database query
 succeeds. Production migrations run in the coordinated migration step, not in
 app-container startup.
+The source-reviewed PostgreSQL grants and safe credential provisioning
+procedure are documented in
+[server-runtime-database-role.md](server-runtime-database-role.md).
 
 ## Deployment remains a separate release gate
 
