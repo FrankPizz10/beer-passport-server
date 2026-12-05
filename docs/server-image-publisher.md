@@ -40,6 +40,10 @@ Do not reuse the admin API repository or publisher credentials.
    immutable ECR repository. Record the full source SHA and the
    `sha256:…` digest from the run summary.
 
+## Runtime contract
+
+The production image expects the dedicated Secrets Manager secret `prod/beerpassport/server` (or an explicit `SECRET_NAME`) with `DATABASE_URL` and the listed Firebase Admin credential fields. `SENTRY_DSN` is optional. Set the non-secret `PORT` to `3000` in the container environment. `DATABASE_URL` must be the approved application role; do not substitute the collection-admin writer URL or migration credentials. The app startup checks PostgreSQL and the public `/health` endpoint reports only whether a trivial database query succeeds. Production migrations run in the coordinated migration step, not in app-container startup.
+
 ## Deployment remains a separate release gate
 
 This publisher does not deploy the image. Do not deploy it until the reviewed
