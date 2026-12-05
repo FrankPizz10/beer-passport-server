@@ -6,8 +6,7 @@ dotenv.config();
 const RETRIES = 15;
 const RETRY_DELAY_MS = 10000;
 
-const wait = (milliseconds: number) =>
-  new Promise(resolve => setTimeout(resolve, milliseconds));
+const wait = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 export const waitForPostgres = async (prisma = new PrismaClient()): Promise<void> => {
   try {
