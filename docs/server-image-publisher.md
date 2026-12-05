@@ -5,6 +5,11 @@ commit on `release/2.0`, publishes it under an immutable commit tag, records
 the source SHA in OCI metadata, and attests the published digest. It does not
 run migrations or deploy a container.
 
+GitHub requires a `workflow_dispatch` file to exist on the repository's
+default branch before it can be dispatched. PR #71 registers this workflow on
+`master`; this release-branch PR keeps the same workflow file alongside the
+reviewed source. Keep both copies synchronized.
+
 ## Required publisher setup
 
 Before dispatch, the production owner must provision these items through the
@@ -24,12 +29,14 @@ Do not reuse the admin API repository or publisher credentials.
 
 ## Publish
 
-1. Confirm the current `release/2.0` HEAD is the reviewed source commit.
-2. Run **Actions → Publish reviewed server application image** on
-   `release/2.0` with the full commit SHA.
-3. Approve the protected publisher environment only after checking the branch
+1. Merge/review the publisher registration on `master` and the matching
+   source-branch publisher on `release/2.0`; then confirm both copies match.
+2. Confirm the current `release/2.0` HEAD is the reviewed source commit.
+3. Run **Actions → Publish reviewed server application image** and select
+   `release/2.0`; enter the full source commit SHA.
+4. Approve the protected publisher environment only after checking the branch
    and SHA.
-4. Confirm the workflow verifies source identity, the AWS account, and the
+5. Confirm the workflow verifies source identity, the AWS account, and the
    immutable ECR repository. Record the full source SHA and the
    `sha256:…` digest from the run summary.
 
