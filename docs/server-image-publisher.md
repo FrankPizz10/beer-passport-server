@@ -1,19 +1,16 @@
 # Server application image publisher
 
-This workflow builds the BeerPassport application image from an exact reviewed
-commit on `release/2.0`, publishes it under an immutable commit tag, records
-the source SHA in OCI metadata, and attests the published digest. It does not
-run migrations or deploy a container.
-
-GitHub requires a `workflow_dispatch` file to exist on the repository's
-default branch before it can be dispatched. PR #71 registers this workflow on
-`master`; this release-branch PR keeps the same workflow file alongside the
-reviewed source. Keep both copies synchronized.
+This workflow runs when a reviewed commit is pushed to `release/2.0`. It
+publishes the BeerPassport application image under an immutable commit tag,
+records the source SHA in OCI metadata, and attests the digest. The protected
+`server-image-publisher` environment pauses the job for reviewer approval
+before it receives AWS credentials. The workflow does not run migrations or
+deploy a container.
 
 ## Required publisher setup
 
-Before dispatch, the production owner must provision these items through the
-approved AWS and GitHub configuration process:
+The production owner must provision these items through the approved AWS and
+GitHub configuration process:
 
 - Immutable ECR repository `beerpassport-server-api` in account
   `149290600858`, region `us-east-1`.
@@ -21,28 +18,33 @@ approved AWS and GitHub configuration process:
   identity verification permissions. Configure its ARN as the
   `server-image-publisher` environment variable
   `BP_SERVER_IMAGE_PUBLISH_ROLE_ARN`.
-- A protected GitHub environment named `server-image-publisher` with the
-  required reviewer gate.
+- A protected GitHub environment named `server-image-publisher` restricted
+  to deployments from `release/2.0`, with a required reviewer gate.
 
 Do not grant this publisher deployment, database, or secret-read permissions.
 Do not reuse the admin API repository or publisher credentials.
 
 ## Publish
 
-1. Merge/review the publisher registration on `master` and the matching
-   source-branch publisher on `release/2.0`; then confirm both copies match.
-2. Confirm the current `release/2.0` HEAD is the reviewed source commit.
-3. Run **Actions → Publish reviewed server application image** and select
-   `release/2.0`; enter the full source commit SHA.
-4. Approve the protected publisher environment only after checking the branch
-   and SHA.
-5. Confirm the workflow verifies source identity, the AWS account, and the
-   immutable ECR repository. Record the full source SHA and the
-   `sha256:…` digest from the run summary.
+1. Review and merge the application changes into `release/2.0`.
+2. The publisher workflow starts for the resulting branch commit and verifies
+   that the checked-out source SHA matches the pushed SHA.
+3. Approve the `server-image-publisher` environment only after checking the
+   source revision and branch.
+4. Confirm the workflow verifies the AWS account and immutable repository,
+   then records the full source SHA, image digest and attestation.
 
 ## Runtime contract
 
-The production image expects the dedicated Secrets Manager secret `prod/beerpassport/server` (or an explicit `SECRET_NAME`) with `DATABASE_URL` and the listed Firebase Admin credential fields. `SENTRY_DSN` is optional. Set the non-secret `PORT` to `3000` in the container environment. `DATABASE_URL` must be the approved application role; do not substitute the collection-admin writer URL or migration credentials. The app startup checks PostgreSQL and the public `/health` endpoint reports only whether a trivial database query succeeds. Production migrations run in the coordinated migration step, not in app-container startup.
+The production image expects the dedicated Secrets Manager secret
+`prod/beerpassport/server` (or an explicit `SECRET_NAME`) with
+`DATABASE_URL` and the listed Firebase Admin credential fields.
+`SENTRY_DSN` is optional. Set the non-secret `PORT` to `3000` in the
+container environment. `DATABASE_URL` must be the approved application role;
+do not substitute the collection-admin writer URL or migration credentials.
+The app startup checks PostgreSQL and the public `/health` endpoint reports
+only whether a trivial database query succeeds. Production migrations run in
+the coordinated migration step, not in app-container startup.
 
 ## Deployment remains a separate release gate
 
