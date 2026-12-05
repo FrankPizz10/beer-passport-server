@@ -8,7 +8,7 @@
     "build:release": "npm run build && npm run sentry:sourcemapsProd",
     "build:prod": "npm run build:release",
     "build:dev": "npx tsc && npm run sentry:sourcemapsDev",
-    "start:prod": "node dist/src/Environment/environmentVariablesClient.js && node dist/src/Environment/healthcheck.js && npx prisma migrate deploy && node dist/src/index.js",
+    "start:prod": "node dist/src/Environment/environmentVariablesClient.js && node dist/src/Environment/healthcheck.js && node dist/src/index.js",
     "start:docker-local": "node dist/src/Environment/healthcheck.js && npx prisma migrate deploy && node dist/src/index.js",
     "start:dockerLocal": "node dist/src/Environment/healthcheck.js && npx prisma migrate deploy && node dist/src/index.js",
     "dev:compile": "npx tsc --watch",
