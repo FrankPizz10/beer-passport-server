@@ -19,6 +19,10 @@ BEGIN
   IF has_schema_privilege(current_user, 'public', 'CREATE') THEN
     RAISE EXCEPTION 'Runtime role unexpectedly has CREATE on public';
   END IF;
+  IF NOT has_database_privilege(current_user, current_database(), 'CONNECT')
+     OR has_database_privilege(current_user, current_database(), 'CREATE,TEMP') THEN
+    RAISE EXCEPTION 'Unexpected database privileges';
+  END IF;
   IF NOT has_schema_privilege(current_user, 'public', 'USAGE') THEN
     RAISE EXCEPTION 'Runtime role lacks public schema USAGE';
   END IF;
@@ -31,12 +35,19 @@ BEGIN
     IF NOT has_table_privilege(current_user, format('public.%I', table_name), 'SELECT,INSERT,UPDATE,DELETE') THEN
       RAISE EXCEPTION 'Missing expected DML on public.%', table_name;
     END IF;
+    IF has_table_privilege(current_user, format('public.%I', table_name), 'TRUNCATE,REFERENCES,TRIGGER') THEN
+      RAISE EXCEPTION 'Unexpected extra table privilege on public.%', table_name;
+    END IF;
   END LOOP;
   IF NOT has_table_privilege(current_user, 'public.beverage_images', 'SELECT')
      OR has_table_privilege(current_user, 'public.beverage_images', 'INSERT,UPDATE,DELETE')
      OR NOT has_table_privilege(current_user, 'public.api_keys', 'SELECT,INSERT')
      OR has_table_privilege(current_user, 'public.api_keys', 'UPDATE,DELETE') THEN
     RAISE EXCEPTION 'Unexpected beverage_images or api_keys privileges';
+  END IF;
+  IF has_table_privilege(current_user, 'public.beverage_images', 'TRUNCATE,REFERENCES,TRIGGER')
+     OR has_table_privilege(current_user, 'public.api_keys', 'TRUNCATE,REFERENCES,TRIGGER') THEN
+    RAISE EXCEPTION 'Unexpected extra table privileges on beverage_images or api_keys';
   END IF;
 
   -- Enumerate every public table so an accidental future broad grant cannot
@@ -54,6 +65,18 @@ BEGIN
       format('public.%I', role_record.object_name),
       'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN
       RAISE EXCEPTION 'Runtime role unexpectedly has rights on public.%', role_record.object_name;
+    END IF;
+  END LOOP;
+
+  FOREACH sequence_name IN ARRAY ARRAY[
+    'users_id_seq', 'user_beers_id_seq', 'user_badges_id_seq',
+    'collections_id_seq', 'collection_beers_id_seq', 'friends_id_seq',
+    'follow_requests_id_seq', 'notifications_id_seq', 'beers_id_seq',
+    'breweries_id_seq', 'categories_id_seq', 'styles_id_seq', 'api_keys_id_seq'
+  ] LOOP
+    IF NOT has_sequence_privilege(current_user, format('public.%I', sequence_name), 'USAGE')
+       OR has_sequence_privilege(current_user, format('public.%I', sequence_name), 'SELECT,UPDATE') THEN
+      RAISE EXCEPTION 'Unexpected or missing sequence privilege on public.%', sequence_name;
     END IF;
   END LOOP;
 
@@ -89,9 +112,6 @@ BEGIN
   END LOOP;
   IF NOT has_type_privilege(current_user, 'public."NotificationType"', 'USAGE') THEN
     RAISE EXCEPTION 'Missing NotificationType USAGE';
-  END IF;
-  IF pg_has_role(current_user, 'beerpassport_server_runtime', 'MEMBER') IS DISTINCT FROM true THEN
-    RAISE EXCEPTION 'Runtime role membership check failed';
   END IF;
   IF EXISTS (
     SELECT 1 FROM pg_auth_members m

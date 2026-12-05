@@ -22,6 +22,9 @@ REVOKE ALL ON DATABASE beerpassport FROM beerpassport_server_runtime;
 GRANT CONNECT ON DATABASE beerpassport TO beerpassport_server_runtime;
 REVOKE ALL ON SCHEMA public FROM beerpassport_server_runtime;
 GRANT USAGE ON SCHEMA public TO beerpassport_server_runtime;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM beerpassport_server_runtime;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM beerpassport_server_runtime;
+REVOKE ALL ON TYPE public."NotificationType" FROM beerpassport_server_runtime;
 
 -- User and social data, collections, badge progress, and notifications.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
