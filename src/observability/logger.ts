@@ -34,15 +34,44 @@ export const safeErrorMessage = (message: string) =>
       '[REDACTED_SQL]',
     );
 
-const scrubUrl = (value: string) => {
-  try {
-    const url = new URL(value);
-    url.search = '';
-    url.hash = '';
-    return url.toString();
-  } catch {
-    return value.split(/[?#]/, 1)[0];
+const sensitiveBreadcrumbField =
+  /(?:url|uri|path|query|header|body|token|secret|password|authorization|cookie|credential|params?|request)/i;
+
+const sanitizeBreadcrumbValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(sanitizeBreadcrumbValue);
   }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).flatMap(([key, nested]) =>
+        sensitiveBreadcrumbField.test(key) ? [] : [[key, sanitizeBreadcrumbValue(nested)]],
+      ),
+    );
+  }
+  if (typeof value === 'string') {
+    if (/[?#]|https?:\/\/|(?:^|\s)\/(?:[^\s]*)/i.test(value)) return '[REDACTED]';
+    return safeErrorMessage(value);
+  }
+  return value;
+};
+
+const sanitizeBreadcrumb = (breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb | null => {
+  // HTTP integrations include full request URLs, often with dynamic identifiers.
+  if (/^(?:http|xhr|fetch)(?:[.:/]|$)/i.test(breadcrumb.category || '')) return null;
+
+  if (breadcrumb.message) {
+    if (
+      /[?#]|https?:\/\/|\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\//i.test(breadcrumb.message)
+    ) {
+      return null;
+    } else {
+      breadcrumb.message = safeErrorMessage(breadcrumb.message);
+    }
+  }
+  if (breadcrumb.data) {
+    breadcrumb.data = sanitizeBreadcrumbValue(breadcrumb.data) as Record<string, unknown>;
+  }
+  return breadcrumb;
 };
 
 /** Remove sensitive request fields and credential-like text before Sentry sends an error. */
@@ -53,11 +82,18 @@ export const sanitizeSentryEvent = (event: Sentry.Event) => {
   });
 
   if (event.request) {
-    if (event.request.url) event.request.url = scrubUrl(event.request.url);
+    // The path can contain user supplied identifiers, even without a query string.
+    delete event.request.url;
     delete event.request.headers;
     delete event.request.cookies;
     delete event.request.data;
     delete event.request.query_string;
+  }
+
+  if (event.breadcrumbs) {
+    event.breadcrumbs = event.breadcrumbs
+      .map(sanitizeBreadcrumb)
+      .filter((breadcrumb): breadcrumb is Sentry.Breadcrumb => breadcrumb !== null);
   }
 
   // Arbitrary extras may contain raw database or request data.

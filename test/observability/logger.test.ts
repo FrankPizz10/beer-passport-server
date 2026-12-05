@@ -85,10 +85,33 @@ describe('CloudWatch-friendly request logging', () => {
       },
       exception: { values: [{ value: 'password: private-value' }] },
       extra: { sql: 'SELECT * FROM users' },
+      breadcrumbs: [
+        {
+          category: 'http',
+          message: 'GET https://api.example/users/secret-user?token=private-value',
+          data: { url: 'https://api.example/users/secret-user?token=private-value' },
+        },
+        {
+          category: 'app.action',
+          message: 'action started',
+          data: {
+            action: 'save',
+            route: '/users/secret-user',
+            query_string: 'token=private-value',
+            headers: { authorization: 'Bearer private-value' },
+            body: { email: 'user@example.com' },
+            token: 'private-value',
+          },
+        },
+        {
+          category: 'app.log',
+          message: 'GET /users/secret-user?token=private-value',
+        },
+      ],
     } as unknown as Sentry.Event;
 
     const sanitized = sanitizeSentryEvent(event);
-    expect(sanitized.request?.url).toBe('https://api.example/users');
+    expect(sanitized.request?.url).toBeUndefined();
     expect(sanitized.request?.headers).toBeUndefined();
     expect(sanitized.request?.cookies).toBeUndefined();
     expect(sanitized.request?.data).toBeUndefined();
@@ -96,6 +119,14 @@ describe('CloudWatch-friendly request logging', () => {
     expect(sanitized.message).not.toContain('private-value');
     expect(sanitized.exception?.values?.[0].value).not.toContain('private-value');
     expect(sanitized.extra).toBeUndefined();
+    expect(sanitized.breadcrumbs).toHaveLength(1);
+    expect(sanitized.breadcrumbs?.[0]).toMatchObject({
+      category: 'app.action',
+      data: { action: 'save' },
+    });
+    expect(JSON.stringify(sanitized.breadcrumbs)).not.toMatch(
+      /secret-user|private-value|user@example\.com/,
+    );
   });
 
   it('reports locally caught errors to Sentry with request correlation', () => {
