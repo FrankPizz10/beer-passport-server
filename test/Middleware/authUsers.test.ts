@@ -12,6 +12,7 @@
  *   revoked and expired API keys rejected (QA F-2)
  */
 import { scryptSync } from 'crypto';
+import type { Request, Response } from 'express';
 import { decodeAdminToken, decodeAPIKey, decodeUserToken } from '../../src/Middleware/authUsers';
 import { admin } from '../../src/Firebase/firebase';
 import { getUserByUid } from '../../src/DBclient/userclient';
@@ -37,7 +38,7 @@ const mockGetApiKeys = getApiKeys as unknown as jest.Mock;
 const dbUser = { id: 7, uid: 'firebase-uid-1', user_name: 'tester', email: 'a@b.c' };
 
 const makeReqRes = (options: { authorization?: string; method?: string; path?: string }) => {
-  const req: { headers: Record<string, string>; method: string; path: string } = {
+  const req = {
     headers: {} as Record<string, string>,
     method: options.method ?? 'GET',
     path: options.path ?? '/friends/',
@@ -45,18 +46,13 @@ const makeReqRes = (options: { authorization?: string; method?: string; path?: s
   if (options.authorization !== undefined) {
     req.headers.authorization = options.authorization;
   }
-  const res: {
-    locals: Record<string, unknown>;
-    statusCode: number;
-    body: unknown;
-    json: jest.Mock;
-  } = { locals: {}, statusCode: 200, body: undefined, json: jest.fn() };
+  const res = { locals: {}, statusCode: 200, body: undefined as unknown, json: jest.fn() };
   res.json = jest.fn((body: unknown) => {
     res.body = body;
     return res;
   });
   const next = jest.fn();
-  return { req, res, next };
+  return { req: req as Request, res: res as unknown as Response, next };
 };
 
 const authError = (code: string) => Object.assign(new Error(code), { code });
