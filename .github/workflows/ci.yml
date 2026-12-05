@@ -100,6 +100,29 @@ jobs:
             psql -h 127.0.0.1 -U beerpassport_server_runtime -d beerpassport \
             -v ON_ERROR_STOP=1 -f /workspace/server/db/verify-server-runtime-role.sql
 
+      - name: Build and verify application image against PostgreSQL
+        env:
+          DATABASE_URL: postgresql://beerpassport_server_runtime:disposable@127.0.0.1:5432/beerpassport?schema=public
+        run: |
+          set -euo pipefail
+          docker build --build-arg VCS_REF="$GITHUB_SHA" -f Dockerfile -t beerpassport-server:ci .
+          docker run --rm --network host \
+            -e DATABASE_URL \
+            -e FIREBASE_TYPE=service_account \
+            -e FIREBASE_PROJECT_ID=ci-test \
+            -e FIREBASE_PRIVATE_KEY_ID=ci-test \
+            -e FIREBASE_PRIVATE_KEY=ci-test \
+            -e FIREBASE_CLIENT_EMAIL=ci-test@example.invalid \
+            -e FIREBASE_CLIENT_ID=ci-test \
+            -e FIREBASE_AUTH_URI=https://accounts.example.invalid/authorize \
+            -e FIREBASE_TOKEN_URI=https://accounts.example.invalid/token \
+            -e FIREBASE_AUTH_PROVIDER_X509_CERT_URL=https://accounts.example.invalid/certs \
+            -e FIREBASE_CLIENT_X509_CERT_URL=https://accounts.example.invalid/certs/ci-test \
+            -e FIREBASE_UNIVERSE_DOMAIN=example.invalid \
+            beerpassport-server:ci node dist/src/Environment/environmentVariablesClient.js
+          docker run --rm --network host -e DATABASE_URL beerpassport-server:ci \
+            node -e 'const { PrismaClient } = require("@prisma/client"); const prisma = new PrismaClient(); prisma.$queryRaw`SELECT 1`.then(() => { console.log("Prisma PostgreSQL connectivity passed."); return prisma.$disconnect(); }).catch(async error => { console.error(error); await prisma.$disconnect(); process.exitCode = 1; });'
+
   build-and-test:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
