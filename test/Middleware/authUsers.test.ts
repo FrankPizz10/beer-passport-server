@@ -52,7 +52,11 @@ const makeReqRes = (options: { authorization?: string; method?: string; path?: s
     return res;
   });
   const next = jest.fn();
-  return { req: req as Request, res: res as unknown as Response, next };
+  return {
+    req: req as Request,
+    res: res as unknown as Response & { body: unknown },
+    next,
+  };
 };
 
 const authError = (code: string) => Object.assign(new Error(code), { code });
