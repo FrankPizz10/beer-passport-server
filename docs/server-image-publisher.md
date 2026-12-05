@@ -42,6 +42,8 @@ The production image expects the dedicated Secrets Manager secret
 `SENTRY_DSN` is optional. Set the non-secret `PORT` to `3000` in the
 container environment. `DATABASE_URL` must be the approved application role;
 do not substitute the collection-admin writer URL or migration credentials.
+The source-reviewed PostgreSQL grants and credential provisioning procedure
+are documented in [server-runtime-database-role.md](server-runtime-database-role.md).
 The app startup checks PostgreSQL and the public `/health` endpoint reports
 only whether a trivial database query succeeds. Production migrations run in
 the coordinated migration step, not in app-container startup.
