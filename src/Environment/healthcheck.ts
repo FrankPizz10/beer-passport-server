@@ -1,47 +1,35 @@
-import * as mysql from 'mysql2/promise';
+import { PrismaClient } from '@prisma/client';
 import dotenv from 'dotenv';
 
 dotenv.config();
 
-const DBSERVER = process.env.ENVIRONMENT === 'PROD' ? 'localhost' : 'mysql-db';
+const RETRIES = 15;
+const RETRY_DELAY_MS = 10000;
 
-const dbConfig = {
-  host: DBSERVER, // Replace with your MySQL host
-  user: 'root', // Replace with your MySQL username
-  password: process.env.MYSQL_ROOT_PASSWORD, // Replace with your MySQL password
-  port: 3306, // MySQL port
-  database: process.env.MYSQL_DATABASE, // Name of the database to check
-};
+const wait = (milliseconds: number) =>
+  new Promise(resolve => setTimeout(resolve, milliseconds));
 
-let numTries = 1;
-
-async function healthCheck() {
+export const waitForPostgres = async (prisma = new PrismaClient()): Promise<void> => {
   try {
-    // Create a MySQL connection
-    const connection = await mysql.createConnection(dbConfig);
-
-    // Attempt to ping the database
-    await connection.ping();
-
-    console.log(
-      `Health check ${numTries}: ${process.env.MYSQL_DATABASE} exists and is accessible.`,
-    );
-    connection.end();
-    process.exit(0);
-  } catch (error) {
-    console.error(`Health check ${numTries} failed:`, error);
-    return false;
-  }
-}
-
-const healthCheckRunner = async () => {
-  while (numTries < 15) {
-    if (await healthCheck()) {
-      break;
+    for (let attempt = 1; attempt <= RETRIES; attempt++) {
+      try {
+        await prisma.$queryRaw`SELECT 1`;
+        console.log('PostgreSQL is reachable.');
+        return;
+      } catch {
+        console.error(`PostgreSQL readiness check ${attempt}/${RETRIES} failed.`);
+        if (attempt === RETRIES) {
+          throw new Error('PostgreSQL did not become ready');
+        }
+        await wait(RETRY_DELAY_MS);
+      }
     }
-    await new Promise(resolve => setTimeout(resolve, 10000));
-    numTries++;
+  } finally {
+    await prisma.$disconnect();
   }
 };
 
-healthCheckRunner();
+void waitForPostgres().catch(() => {
+  console.error('PostgreSQL readiness check failed; server startup aborted.');
+  process.exitCode = 1;
+});
