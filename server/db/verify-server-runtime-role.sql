@@ -20,7 +20,7 @@ BEGIN
     RAISE EXCEPTION 'Runtime role unexpectedly has CREATE on public';
   END IF;
   IF NOT has_database_privilege(current_user, current_database(), 'CONNECT')
-     OR has_database_privilege(current_user, current_database(), 'CREATE,TEMP') THEN
+     OR has_database_privilege(current_user, current_database(), 'CREATE') THEN
     RAISE EXCEPTION 'Unexpected database privileges';
   END IF;
   IF NOT has_schema_privilege(current_user, 'public', 'USAGE') THEN

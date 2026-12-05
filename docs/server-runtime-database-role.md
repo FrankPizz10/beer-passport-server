@@ -27,6 +27,11 @@ sequences fail the SQL transaction. Then run
 connected as `beerpassport_server_runtime`. Deployment must stop unless this
 post-migration verifier passes. It checks role attributes, ownership,
 membership, approved grants, excluded tables, and denied discovery access.
+The grant scripts do not change database-wide `PUBLIC` ACLs. PostgreSQL
+installations commonly grant `TEMP` to `PUBLIC`; if present, this login can
+create temporary tables through that inherited default even though the role
+receives no direct `TEMP` grant. The verifier rejects database `CREATE` but
+does not alter shared `PUBLIC` privileges.
 
 Set a strong, unique password through an interactive PostgreSQL `\password
 beerpassport_server_runtime` session over the approved administrative
