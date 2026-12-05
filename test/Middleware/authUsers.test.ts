@@ -36,11 +36,7 @@ const mockGetApiKeys = getApiKeys as unknown as jest.Mock;
 
 const dbUser = { id: 7, uid: 'firebase-uid-1', user_name: 'tester', email: 'a@b.c' };
 
-const makeReqRes = (options: {
-  authorization?: string;
-  method?: string;
-  path?: string;
-}) => {
+const makeReqRes = (options: { authorization?: string; method?: string; path?: string }) => {
   const req: { headers: Record<string, string>; method: string; path: string } = {
     headers: {} as Record<string, string>,
     method: options.method ?? 'GET',
