@@ -48,7 +48,9 @@ export const environmentVariablesClient = (
   });
 
   if (missing.length > 0) {
-    const message = `Missing required BeerPassport server environment variables: ${missing.join(', ')}`;
+    const message = `Missing required BeerPassport server environment variables: ${missing.join(
+      ', ',
+    )}`;
     throw new Error(message);
   }
 
