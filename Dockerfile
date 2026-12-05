@@ -18,9 +18,11 @@ COPY .babelrc ./
 # excludes .env from the build context. Previous images baked the build
 # machine's .env into a layer via `COPY .env ./`; those images must be
 # treated as containing exposed secrets (rotation is a separate, tracked
-# decision). Runtime configuration comes from the environment and from AWS
-# Secrets Manager via src/Environment/environmentVariablesClient.js, which
-# start:prod already runs first.
+# decision). Runtime configuration comes from the container process
+# environment. start:prod validates required values before the database
+# readiness check; it does not need AWS credentials or write runtime secrets
+# into the image or container filesystem. Local development may still supply
+# a .env file.
 
 # Copy local directories to the current local directory of our docker image (/app)
 COPY ./src ./src

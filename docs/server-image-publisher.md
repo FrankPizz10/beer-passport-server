@@ -36,17 +36,21 @@ Do not reuse the admin API repository or publisher credentials.
 
 ## Runtime contract
 
-The production image expects the dedicated Secrets Manager secret
-`prod/beerpassport/server` (or an explicit `SECRET_NAME`) with
-`DATABASE_URL` and the listed Firebase Admin credential fields.
-`SENTRY_DSN` is optional. Set the non-secret `PORT` to `3000` in the
-container environment. `DATABASE_URL` must be the approved application role;
-do not substitute the collection-admin writer URL or migration credentials.
-The source-reviewed PostgreSQL grants and credential provisioning procedure
-are documented in [server-runtime-database-role.md](server-runtime-database-role.md).
-The app startup checks PostgreSQL and the public `/health` endpoint reports
-only whether a trivial database query succeeds. Production migrations run in
-the coordinated migration step, not in app-container startup.
+The container reads runtime configuration from its process environment.
+Production supplies it from the approved root-only host env file using Docker's
+`--env-file`; the application does not call Secrets Manager, require AWS
+credentials, or write secret values to `.env`. Local development can continue
+to use a project `.env` file. Required values are `DATABASE_URL` and the listed
+Firebase Admin credential fields. `SENTRY_DSN` is optional. Set the non-secret
+`PORT` to `3000` in the container environment. `DATABASE_URL` must use a
+dedicated, approved server runtime role; do not substitute the collection-admin
+writer URL or migration credentials. The app startup checks PostgreSQL and
+the public `/health` endpoint reports only whether a trivial database query
+succeeds. Production migrations run in the coordinated migration step, not in
+app-container startup.
+The source-reviewed PostgreSQL grants and safe credential provisioning
+procedure are documented in
+[server-runtime-database-role.md](server-runtime-database-role.md).
 
 ## Deployment remains a separate release gate
 
