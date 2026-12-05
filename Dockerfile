@@ -1,6 +1,10 @@
 # Start your image with a node base image
 FROM node:lts-alpine
 
+# Record the exact reviewed commit in the published OCI image metadata.
+ARG VCS_REF
+LABEL org.opencontainers.image.revision="${VCS_REF}"
+
 # The /app directory should act as the main application directory
 WORKDIR /beer-passport-server
 
@@ -34,8 +38,7 @@ COPY ./data ./data
 # (build:prod is unchanged and still works for the existing manual flow;
 # whether it stays or is replaced is Frank's decision, tracked in the
 # Phase 0 plan.)
-RUN npm ci\
-    && npm run build
+RUN npm ci && npm run build
 
 EXPOSE 3000
 
