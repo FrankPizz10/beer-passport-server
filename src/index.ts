@@ -24,6 +24,7 @@ import {
   logRequestError,
   requestLogger,
   sanitizeSentryEvent,
+  sanitizeSentryTransaction,
 } from './observability/logger';
 import { getHealthStatus } from './serverHealth';
 
@@ -37,6 +38,7 @@ Sentry.init({
   dsn: process.env.SENTRY_DSN,
   sendDefaultPii: false,
   beforeSend: event => sanitizeSentryEvent(event),
+  beforeSendTransaction: event => sanitizeSentryTransaction(event),
   integrations: [
     // enable HTTP calls tracing
     new Sentry.Integrations.Http({ tracing: true }),

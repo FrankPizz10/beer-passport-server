@@ -96,8 +96,27 @@ export const sanitizeSentryEvent = (event: Sentry.Event) => {
       .filter((breadcrumb): breadcrumb is Sentry.Breadcrumb => breadcrumb !== null);
   }
 
+  delete event.user;
+  if (event.contexts) delete event.contexts.user;
+
   // Arbitrary extras may contain raw database or request data.
   delete event.extra;
+  return event;
+};
+
+/** Keep transaction timings while removing route names and span-specific request data. */
+export const sanitizeSentryTransaction = (event: Sentry.Event) => {
+  sanitizeSentryEvent(event);
+  event.transaction = 'http.transaction';
+  delete event.tags;
+  event.spans?.forEach(span => {
+    // Span names are aliases for descriptions in this Sentry SDK generation.
+    span.name = 'operation';
+    delete span.description;
+    span.data = {};
+    span.tags = {};
+    delete span.transaction;
+  });
   return event;
 };
 

@@ -6,6 +6,7 @@ import {
   requestLogger,
   safeErrorMessage,
   sanitizeSentryEvent,
+  sanitizeSentryTransaction,
 } from '../../src/observability/logger';
 
 describe('CloudWatch-friendly request logging', () => {
@@ -118,6 +119,8 @@ describe('CloudWatch-friendly request logging', () => {
     expect(sanitized.request?.query_string).toBeUndefined();
     expect(sanitized.message).not.toContain('private-value');
     expect(sanitized.exception?.values?.[0].value).not.toContain('private-value');
+    expect(sanitized.user).toBeUndefined();
+    expect(sanitized.contexts?.user).toBeUndefined();
     expect(sanitized.extra).toBeUndefined();
     expect(sanitized.breadcrumbs).toHaveLength(1);
     expect(sanitized.breadcrumbs?.[0]).toMatchObject({
@@ -126,6 +129,56 @@ describe('CloudWatch-friendly request logging', () => {
     });
     expect(JSON.stringify(sanitized.breadcrumbs)).not.toMatch(
       /secret-user|private-value|user@example\.com/,
+    );
+  });
+
+  it('sanitizes Sentry transactions, request data, and span descriptions while retaining timing', () => {
+    const event = {
+      type: 'transaction',
+      transaction: 'GET /users/private-user-id?token=private-token',
+      request: {
+        method: 'GET',
+        url: 'https://api.example/users/private-user-id?token=private-token',
+        query_string: 'token=private-token',
+        data: { email: 'private@example.com' },
+      },
+      user: { id: 'private-user-id', email: 'private@example.com' },
+      contexts: { user: { id: 'private-user-id' } },
+      tags: { user_id: 'private-user-id' },
+      spans: [
+        {
+          name: 'GET /users/private-user-id?token=private-token',
+          description: 'GET https://api.example/users/private-user-id?token=private-token',
+          data: { url: 'https://api.example/users/private-user-id?token=private-token' },
+          tags: { token: 'private-token' },
+          transaction: { name: 'GET /users/private-user-id?token=private-token' },
+          op: 'http.client',
+          startTimestamp: 1,
+          endTimestamp: 2,
+        },
+      ],
+    } as unknown as Sentry.Event;
+
+    const sanitized = sanitizeSentryTransaction(event);
+    expect(sanitized.transaction).toBe('http.transaction');
+    expect(sanitized.request?.url).toBeUndefined();
+    expect(sanitized.request?.data).toBeUndefined();
+    expect(sanitized.request?.query_string).toBeUndefined();
+    expect(sanitized.user).toBeUndefined();
+    expect(sanitized.contexts?.user).toBeUndefined();
+    expect(sanitized.tags).toBeUndefined();
+    expect(sanitized.spans?.[0]).toMatchObject({
+      name: 'operation',
+      op: 'http.client',
+      startTimestamp: 1,
+      endTimestamp: 2,
+    });
+    expect(sanitized.spans?.[0].description).toBeUndefined();
+    expect(sanitized.spans?.[0].data).toEqual({});
+    expect(sanitized.spans?.[0].tags).toEqual({});
+    expect(sanitized.spans?.[0].transaction).toBeUndefined();
+    expect(JSON.stringify(sanitized)).not.toMatch(
+      /private-user-id|private-token|private@example\.com/,
     );
   });
 
