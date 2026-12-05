@@ -19,6 +19,13 @@ import { ProfilingIntegration } from '@sentry/profiling-node';
 import { Expo } from 'expo-server-sdk';
 import secureRoutes from './Routes/secure';
 import discoveryRoutes from './Routes/discovery';
+import {
+  logEvent,
+  logRequestError,
+  requestLogger,
+  sanitizeSentryEvent,
+  sanitizeSentryTransaction,
+} from './observability/logger';
 import { getHealthStatus } from './serverHealth';
 
 dotenv.config();
@@ -29,6 +36,9 @@ export const expo = new Expo();
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
+  sendDefaultPii: false,
+  beforeSend: event => sanitizeSentryEvent(event),
+  beforeSendTransaction: event => sanitizeSentryTransaction(event),
   integrations: [
     // enable HTTP calls tracing
     new Sentry.Integrations.Http({ tracing: true }),
@@ -47,6 +57,10 @@ app.use(Sentry.Handlers.requestHandler());
 
 // TracingHandler creates a trace for every incoming request
 app.use(Sentry.Handlers.tracingHandler());
+
+// Keep request telemetry before parsers and routes so failed parses, auth
+// failures, and normal route responses all produce one access record.
+app.use(requestLogger);
 
 app.use(
   bodyParser.urlencoded({
@@ -103,11 +117,12 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   if (res.headersSent) {
     return next(err);
   }
+  logRequestError(err, String(res.locals.requestId || 'unknown'));
   return res.status(500).json({ Error: 'Something went wrong' });
 });
 
 export const prismaCtx = createContext();
 
 export const server = app.listen(PORT, () => {
-  console.log(`⚡️[server]: Beer Passport Server is running at http://localhost:${PORT}`);
+  logEvent('info', 'server_started', { port: PORT || null });
 });

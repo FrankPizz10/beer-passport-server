@@ -4,6 +4,7 @@
 // { message } shape and are untouched. Auth failures (401/403) are produced
 // by the Phase 0 middleware before these handlers run, not by this helper.
 import { Response } from 'express';
+import { reportCaughtError } from '../observability/logger';
 
 export type ApiErrorCode =
   | 'invalid_parameter'
@@ -23,15 +24,17 @@ export class ApiError extends Error {
   }
 }
 
-export const invalidParameter = (message: string) => new ApiError(400, 'invalid_parameter', message);
+export const invalidParameter = (message: string) =>
+  new ApiError(400, 'invalid_parameter', message);
 export const notFound = (message: string) => new ApiError(404, 'not_found', message);
 
 export const sendError = (res: Response, err: unknown) => {
   if (err instanceof ApiError) {
     return res.status(err.status).json({ error: { code: err.code, message: err.message } });
   }
-  // Never leak a stack trace or a Prisma error message to the client.
-  console.error('Discovery handler error', err);
+  // Discovery handlers catch errors locally, so report them here instead of
+  // relying on Express/Sentry error middleware.
+  reportCaughtError(err, String(res.locals.requestId || 'unknown'));
   return res
     .status(500)
     .json({ error: { code: 'internal_error', message: 'Internal server error.' } });
