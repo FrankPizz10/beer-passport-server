@@ -97,7 +97,19 @@ export const sanitizeSentryEvent = (event: Sentry.Event) => {
   }
 
   delete event.user;
-  if (event.contexts) delete event.contexts.user;
+  if (event.contexts) {
+    delete event.contexts.user;
+    const trace = event.contexts.trace;
+    if (trace) {
+      event.contexts.trace = {
+        trace_id: trace.trace_id,
+        span_id: trace.span_id,
+        ...(trace.parent_span_id !== undefined && { parent_span_id: trace.parent_span_id }),
+        ...(trace.op !== undefined && { op: trace.op }),
+        ...(trace.status !== undefined && { status: trace.status }),
+      };
+    }
+  }
 
   // Arbitrary extras may contain raw database or request data.
   delete event.extra;

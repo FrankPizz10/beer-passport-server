@@ -85,6 +85,19 @@ describe('CloudWatch-friendly request logging', () => {
         query_string: 'token=private-value',
       },
       exception: { values: [{ value: 'password: private-value' }] },
+      contexts: {
+        user: { id: 'private-user-id' },
+        trace: {
+          trace_id: 'trace-123',
+          span_id: 'span-456',
+          parent_span_id: 'parent-789',
+          op: 'http.server',
+          status: 'ok',
+          description: 'GET /users/private-user-id?token=private-token',
+          tags: { path: '/users/private-user-id', token: 'private-token' },
+          data: { url: 'https://api.example/users/private-user-id?token=private-token' },
+        },
+      },
       extra: { sql: 'SELECT * FROM users' },
       breadcrumbs: [
         {
@@ -121,6 +134,13 @@ describe('CloudWatch-friendly request logging', () => {
     expect(sanitized.exception?.values?.[0].value).not.toContain('private-value');
     expect(sanitized.user).toBeUndefined();
     expect(sanitized.contexts?.user).toBeUndefined();
+    expect(sanitized.contexts?.trace).toEqual({
+      trace_id: 'trace-123',
+      span_id: 'span-456',
+      parent_span_id: 'parent-789',
+      op: 'http.server',
+      status: 'ok',
+    });
     expect(sanitized.extra).toBeUndefined();
     expect(sanitized.breadcrumbs).toHaveLength(1);
     expect(sanitized.breadcrumbs?.[0]).toMatchObject({
@@ -143,7 +163,19 @@ describe('CloudWatch-friendly request logging', () => {
         data: { email: 'private@example.com' },
       },
       user: { id: 'private-user-id', email: 'private@example.com' },
-      contexts: { user: { id: 'private-user-id' } },
+      contexts: {
+        user: { id: 'private-user-id' },
+        trace: {
+          trace_id: 'trace-abc',
+          span_id: 'span-def',
+          parent_span_id: 'parent-ghi',
+          op: 'http.server',
+          status: 'ok',
+          description: 'GET /users/private-user-id?token=private-token',
+          tags: { user_id: 'private-user-id' },
+          data: { url: 'https://api.example/users/private-user-id?token=private-token' },
+        },
+      },
       tags: { user_id: 'private-user-id' },
       spans: [
         {
@@ -166,6 +198,13 @@ describe('CloudWatch-friendly request logging', () => {
     expect(sanitized.request?.query_string).toBeUndefined();
     expect(sanitized.user).toBeUndefined();
     expect(sanitized.contexts?.user).toBeUndefined();
+    expect(sanitized.contexts?.trace).toEqual({
+      trace_id: 'trace-abc',
+      span_id: 'span-def',
+      parent_span_id: 'parent-ghi',
+      op: 'http.server',
+      status: 'ok',
+    });
     expect(sanitized.tags).toBeUndefined();
     expect(sanitized.spans?.[0]).toMatchObject({
       name: 'operation',
