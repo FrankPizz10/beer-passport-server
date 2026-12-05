@@ -66,7 +66,9 @@ export const environmentVariablesClient = async (): Promise<EnvironmentVariables
     key => typeof secretJSON[key] !== 'string' || secretJSON[key] === '',
   );
   if (missing.length > 0) {
-    throw new Error(`BeerPassport server runtime secret is missing required keys: ${missing.join(', ')}`);
+    throw new Error(
+      `BeerPassport server runtime secret is missing required keys: ${missing.join(', ')}`,
+    );
   }
 
   const environmentVariables: EnvironmentVariables = {
