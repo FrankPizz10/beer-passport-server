@@ -1,12 +1,9 @@
 name: Publish reviewed server application image
 
 on:
-  workflow_dispatch:
-    inputs:
-      reviewed_sha:
-        description: Full reviewed release/2.0 HEAD commit SHA
-        required: true
-        type: string
+  push:
+    branches:
+      - release/2.0
 
 permissions:
   contents: read
@@ -24,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: server-image-publisher
     env:
-      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      REVIEWED_SHA: ${{ github.sha }}
       IMAGE: 149290600858.dkr.ecr.us-east-1.amazonaws.com/beerpassport-server-api
       AWS_REGION: us-east-1
     steps:
