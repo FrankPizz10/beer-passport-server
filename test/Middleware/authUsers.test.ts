@@ -41,7 +41,7 @@ const makeReqRes = (options: {
   method?: string;
   path?: string;
 }) => {
-  const req: any = {
+  const req: { headers: Record<string, string>; method: string; path: string } = {
     headers: {} as Record<string, string>,
     method: options.method ?? 'GET',
     path: options.path ?? '/friends/',
@@ -49,7 +49,12 @@ const makeReqRes = (options: {
   if (options.authorization !== undefined) {
     req.headers.authorization = options.authorization;
   }
-  const res: any = { locals: {}, statusCode: 200, body: undefined as unknown };
+  const res: {
+    locals: Record<string, unknown>;
+    statusCode: number;
+    body: unknown;
+    json: jest.Mock;
+  } = { locals: {}, statusCode: 200, body: undefined, json: jest.fn() };
   res.json = jest.fn((body: unknown) => {
     res.body = body;
     return res;
@@ -60,10 +65,7 @@ const makeReqRes = (options: {
 
 const authError = (code: string) => Object.assign(new Error(code), { code });
 
-const storedKeyFor = (
-  plain: string,
-  overrides: { revoked?: boolean; lastMod?: Date } = {},
-) => {
+const storedKeyFor = (plain: string, overrides: { revoked?: boolean; lastMod?: Date } = {}) => {
   const salt = 'unit-test-salt';
   const hash = scryptSync(plain, salt, 64).toString('hex');
   return {
