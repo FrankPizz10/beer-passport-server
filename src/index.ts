@@ -19,11 +19,12 @@ import { ProfilingIntegration } from '@sentry/profiling-node';
 import { Expo } from 'expo-server-sdk';
 import secureRoutes from './Routes/secure';
 import discoveryRoutes from './Routes/discovery';
+import { getHealthStatus } from './serverHealth';
 
 dotenv.config();
 
 const app: Express = express();
-const PORT = process.env.PORT;
+const PORT = process.env.PORT || '3000';
 export const expo = new Expo();
 
 Sentry.init({
@@ -55,6 +56,13 @@ app.use(
 
 app.use(bodyParser.json());
 app.use(cors());
+
+// Keep an unauthenticated application and database readiness check available
+// to the deployment health probe. It returns no database details.
+app.get('/health', async (_req: Request, res: Response) => {
+  const health = await getHealthStatus();
+  return res.status(health.statusCode).json(health.body);
+});
 
 // The /api/v1 discovery router is mounted before the generic /api mount so
 // its routes pass through decodeUserToken exactly once (the /api prefix
