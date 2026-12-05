@@ -15,7 +15,6 @@ import collectionRoutes from './Routes/collections';
 import friendRoutes from './Routes/friends';
 import notificationsRoutes from './Routes/notifications';
 import * as Sentry from '@sentry/node';
-import { ProfilingIntegration } from '@sentry/profiling-node';
 import { Expo } from 'expo-server-sdk';
 import secureRoutes from './Routes/secure';
 import discoveryRoutes from './Routes/discovery';
@@ -44,12 +43,8 @@ Sentry.init({
     new Sentry.Integrations.Http({ tracing: true }),
     // enable Express.js middleware tracing
     new Sentry.Integrations.Express({ app }),
-    new ProfilingIntegration(),
   ],
-  // Performance Monitoring
   tracesSampleRate: 1.0,
-  // Set sampling rate for profiling - this is relative to tracesSampleRate
-  profilesSampleRate: 1.0,
 });
 
 // The request handler must be the first middleware on the app
