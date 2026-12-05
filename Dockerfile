@@ -1,6 +1,10 @@
 # Start your image with a node base image
 FROM node:lts-alpine
 
+# Prisma 4.14 needs OpenSSL to load its native engine. Install it before
+# npm ci so Prisma generates the matching Alpine engine.
+RUN apk add --no-cache openssl
+
 # Record the exact reviewed commit in the published OCI image metadata.
 ARG VCS_REF
 LABEL org.opencontainers.image.revision="${VCS_REF}"
