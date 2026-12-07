@@ -1,0 +1,43 @@
+name: beerpassport-local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: beerpassport
+      POSTGRES_PASSWORD: beerpassport-local-only
+      POSTGRES_DB: beerpassport_dev
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - beerpassport-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U beerpassport -d beerpassport_dev"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      PORT: "3000"
+      ENVIRONMENT: DEV
+      DATABASE_URL: postgresql://beerpassport:beerpassport-local-only@postgres:5432/beerpassport_dev?schema=public
+      FIREBASE_PROJECT_ID: beerpassport-b31d8
+      FIREBASE_AUTH_EMULATOR_HOST: host.docker.internal:9099
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - npx prisma migrate deploy && node scripts/seed-local.js && node dist/src/index.js
+
+volumes:
+  beerpassport-postgres-data:

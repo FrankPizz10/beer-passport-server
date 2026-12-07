@@ -15,7 +15,6 @@ import collectionRoutes from './Routes/collections';
 import friendRoutes from './Routes/friends';
 import notificationsRoutes from './Routes/notifications';
 import * as Sentry from '@sentry/node';
-import { ProfilingIntegration } from '@sentry/profiling-node';
 import { Expo } from 'expo-server-sdk';
 import secureRoutes from './Routes/secure';
 import discoveryRoutes from './Routes/discovery';
@@ -26,6 +25,14 @@ const app: Express = express();
 const PORT = process.env.PORT;
 export const expo = new Expo();
 
+// The native profiler may be unavailable in local Docker/Apple Silicon
+// environments. It is only needed for the deployed Sentry setup, so load it
+// when that integration is configured and outside local DEV mode.
+const profilingIntegrations =
+  process.env.ENVIRONMENT === 'DEV' || !process.env.SENTRY_DSN
+    ? []
+    : [new (require('@sentry/profiling-node').ProfilingIntegration)()];
+
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
   integrations: [
@@ -33,7 +40,7 @@ Sentry.init({
     new Sentry.Integrations.Http({ tracing: true }),
     // enable Express.js middleware tracing
     new Sentry.Integrations.Express({ app }),
-    new ProfilingIntegration(),
+    ...profilingIntegrations,
   ],
   // Performance Monitoring
   tracesSampleRate: 1.0,

@@ -1,5 +1,11 @@
 # Start your image with a node base image
-FROM node:lts-alpine
+FROM node:24-alpine
+
+# Prisma 4.14's PostgreSQL engine requires OpenSSL in the Alpine image.
+RUN apk add --no-cache openssl
+
+# Keep image installs reproducible with the package manager used by the app.
+RUN npm install --global npm@10.9.4
 
 # The /app directory should act as the main application directory
 WORKDIR /beer-passport-server
@@ -22,6 +28,7 @@ COPY .babelrc ./
 COPY ./src ./src
 COPY ./prisma ./prisma
 COPY ./data ./data
+COPY ./scripts ./scripts
 
 # Install node packages and build the app.
 # `npm ci` installs exactly what package-lock.json pins.
