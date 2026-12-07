@@ -32,7 +32,10 @@ matrix) lives in the hub repo's `SYSTEM_OVERVIEW.md`
 The local Compose stack runs the API with a disposable PostgreSQL database.
 It does not read the repository `.env`, contact AWS Secrets Manager, load a
 production service-account key, seed from the production API, or send errors
-to Sentry. Its catalog fixtures are synthetic.
+to Sentry. It imports the checked-in historical catalog CSV snapshot, then
+adds synthetic demo collections and a demo brewery/beer. The CSV source has no
+license or provenance record in this repository and may be stale; use this
+seed for local development only, never production.
 
 From this directory, start the API and database:
 
@@ -43,10 +46,11 @@ docker compose -f docker-compose.local.yml logs -f api
 
 The API listens at `http://127.0.0.1:3000`; PostgreSQL listens at
 `127.0.0.1:54329`. A named Docker volume keeps local database contents when
-the containers stop. The API applies Prisma migrations before seeding a
-synthetic brewery, beer, style, category, and collection. The seed script
-refuses to run unless its database host is the local Compose service or
-loopback.
+the containers stop. The API applies Prisma migrations before importing the
+catalog snapshot (11 categories, 140 styles, 1,413 breweries, and 5,776 beers)
+and adding synthetic demo data. Imports are idempotent and map relationships
+using names rather than source database IDs. The seed script requires
+`ENVIRONMENT=DEV` and the local `beerpassport_dev` database.
 
 Run Firebase Auth Emulator from the mobile app repository in a separate
 terminal:
@@ -59,6 +63,25 @@ The API container verifies emulator-issued ID tokens through
 `FIREBASE_AUTH_EMULATOR_HOST`; it does not need production Firebase
 credentials. The iOS Simulator reaches both services through the Mac's
 loopback address.
+
+After the Auth Emulator is running and the API is healthy, create four
+synthetic Auth Emulator accounts and matching Postgres profiles and activity:
+
+```sh
+docker compose -f docker-compose.local.yml exec api node scripts/seed-local-users.js
+```
+
+All accounts use password `LocalBeerPassport123!`:
+
+| Email | Fixture state |
+| --- | --- |
+| `alex@beerpassport.test` | Public profile, completed collection, earned badge, friend connection |
+| `jamie@beerpassport.test` | Public profile, partial collection progress, notification |
+| `casey@beerpassport.test` | Private profile, incoming follow request and notification |
+| `riley@beerpassport.test` | New public profile with no activity |
+
+The seeder requires the local Postgres database and Firebase Auth Emulator.
+These fixed credentials are for local testing only.
 
 Stop the API and database while preserving local data:
 
