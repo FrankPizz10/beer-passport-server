@@ -1,9 +1,11 @@
 # Start your image with a node base image
-FROM node:lts-alpine
+FROM node:24-alpine
 
-# Prisma 4.14 needs OpenSSL to load its native engine. Install it before
-# npm ci so Prisma generates the matching Alpine engine.
+# Prisma 4.14's PostgreSQL engine requires OpenSSL in the Alpine image.
 RUN apk add --no-cache openssl
+
+# Keep image installs reproducible with the package manager used by the app.
+RUN npm install --global npm@10.9.4
 
 # Record the exact reviewed commit in the published OCI image metadata.
 ARG VCS_REF
@@ -32,6 +34,7 @@ COPY .babelrc ./
 COPY ./src ./src
 COPY ./prisma ./prisma
 COPY ./data ./data
+COPY ./scripts ./scripts
 
 # Install node packages and build the app.
 # `npm ci` installs exactly what package-lock.json pins.
