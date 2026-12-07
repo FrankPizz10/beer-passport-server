@@ -1,97 +1,90 @@
 import dotenv from 'dotenv';
-import fs from 'fs';
-import { SecretsManagerClient, GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
-const SECRET_NAME = process.env.SECRET_NAME || 'prod/beerpassport/backend';
 
-const client = new SecretsManagerClient({
-  region: 'us-east-1',
-});
-
-const getSecret = async () => {
-  let response;
-  try {
-    response = await client.send(
-      new GetSecretValueCommand({
-        SecretId: SECRET_NAME,
-        VersionStage: 'AWSCURRENT', // VersionStage defaults to AWSCURRENT if unspecified
-      }),
-    );
-  } catch (error) {
-    // For a list of exceptions thrown, see
-    // https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue.html
-    console.error(error);
-    throw error;
-  }
-  return response.SecretString;
-};
-
-dotenv.config();
-
-interface EnvironmentVariables {
-  PORT: string | undefined;
-  DATABASE_URL: string | undefined;
-  FIREBASE_TYPE: string | undefined;
-  FIREBASE_PROJECT_ID: string | undefined;
-  FIREBASE_PRIVATE_KEY_ID: string | undefined;
-  FIREBASE_PRIVATE_KEY: string | undefined;
-  FIREBASE_CLIENT_EMAIL: string | undefined;
-  FIREBASE_CLIENT_ID: string | undefined;
-  FIREBASE_AUTH_URI: string | undefined;
-  FIREBASE_TOKEN_URI: string | undefined;
-  FIREBASE_AUTH_PROVIDER_X509_CERT_URL: string | undefined;
-  FIREBASE_CLIENT_X509_CERT_URL: string | undefined;
-  FIREBASE_UNIVERSE_DOMAIN: string | undefined;
-  MYSQL_ROOT_PASSWORD: string | undefined;
-  MYSQL_DATABASE: string | undefined;
-  SENTRY_DSN: string | undefined;
+export interface EnvironmentVariables {
+  PORT: string;
+  DATABASE_URL: string;
+  FIREBASE_TYPE: string;
+  FIREBASE_PROJECT_ID: string;
+  FIREBASE_PRIVATE_KEY_ID: string;
+  FIREBASE_PRIVATE_KEY: string;
+  FIREBASE_CLIENT_EMAIL: string;
+  FIREBASE_CLIENT_ID: string;
+  FIREBASE_AUTH_URI: string;
+  FIREBASE_TOKEN_URI: string;
+  FIREBASE_AUTH_PROVIDER_X509_CERT_URL: string;
+  FIREBASE_CLIENT_X509_CERT_URL: string;
+  FIREBASE_UNIVERSE_DOMAIN: string;
+  SENTRY_DSN?: string;
 }
 
-export const environmentVariablesClient = async () => {
-  const secret = await getSecret();
-  if (!secret) {
-    throw new Error('Cannot find secret from AWS Secrets Manager');
+const REQUIRED_ENVIRONMENT_KEYS = [
+  'DATABASE_URL',
+  'FIREBASE_TYPE',
+  'FIREBASE_PROJECT_ID',
+  'FIREBASE_PRIVATE_KEY_ID',
+  'FIREBASE_PRIVATE_KEY',
+  'FIREBASE_CLIENT_EMAIL',
+  'FIREBASE_CLIENT_ID',
+  'FIREBASE_AUTH_URI',
+  'FIREBASE_TOKEN_URI',
+  'FIREBASE_AUTH_PROVIDER_X509_CERT_URL',
+  'FIREBASE_CLIENT_X509_CERT_URL',
+  'FIREBASE_UNIVERSE_DOMAIN',
+] as const;
+
+type RequiredEnvironmentKey = (typeof REQUIRED_ENVIRONMENT_KEYS)[number];
+
+/**
+ * Validate the host-provided runtime environment without reading or writing
+ * secret files. dotenv remains supported for local development; production
+ * supplies values to the container process (for example with Docker --env-file).
+ */
+export const environmentVariablesClient = (
+  environment: NodeJS.ProcessEnv = process.env,
+): EnvironmentVariables => {
+  const missing = REQUIRED_ENVIRONMENT_KEYS.filter(key => {
+    const value = environment[key];
+    return typeof value !== 'string' || value.trim() === '';
+  });
+
+  if (missing.length > 0) {
+    const message = `Missing required BeerPassport server environment variables: ${missing.join(
+      ', ',
+    )}`;
+    throw new Error(message);
   }
-  const secretJSON = JSON.parse(secret);
-  const environmentVariables: EnvironmentVariables = {
-    PORT: process.env.PORT,
-    DATABASE_URL: secretJSON.DATABASE_URL,
-    FIREBASE_TYPE: secretJSON.FIREBASE_TYPE,
-    FIREBASE_PROJECT_ID: secretJSON.FIREBASE_PROJECT_ID,
-    FIREBASE_PRIVATE_KEY_ID: secretJSON.FIREBASE_PRIVATE_KEY_ID,
-    FIREBASE_PRIVATE_KEY: secretJSON.FIREBASE_PRIVATE_KEY,
-    FIREBASE_CLIENT_EMAIL: secretJSON.FIREBASE_CLIENT_EMAIL,
-    FIREBASE_CLIENT_ID: secretJSON.FIREBASE_CLIENT_ID,
-    FIREBASE_AUTH_URI: secretJSON.FIREBASE_AUTH_URI,
-    FIREBASE_TOKEN_URI: secretJSON.FIREBASE_TOKEN_URI,
-    FIREBASE_AUTH_PROVIDER_X509_CERT_URL: secretJSON.FIREBASE_AUTH_PROVIDER_X509_CERT_URL,
-    FIREBASE_CLIENT_X509_CERT_URL: secretJSON.FIREBASE_CLIENT_X509_CERT_URL,
-    FIREBASE_UNIVERSE_DOMAIN: secretJSON.FIREBASE_UNIVERSE_DOMAIN,
-    MYSQL_ROOT_PASSWORD: secretJSON.MYSQL_ROOT_PASSWORD,
-    MYSQL_DATABASE: secretJSON.MYSQL_DATABASE,
-    SENTRY_DSN: secretJSON.SENTRY_DSN,
+
+  const required = (key: RequiredEnvironmentKey): string => environment[key] as string;
+
+  return {
+    PORT: environment.PORT || '3000',
+    DATABASE_URL: required('DATABASE_URL'),
+    FIREBASE_TYPE: required('FIREBASE_TYPE'),
+    FIREBASE_PROJECT_ID: required('FIREBASE_PROJECT_ID'),
+    FIREBASE_PRIVATE_KEY_ID: required('FIREBASE_PRIVATE_KEY_ID'),
+    FIREBASE_PRIVATE_KEY: required('FIREBASE_PRIVATE_KEY'),
+    FIREBASE_CLIENT_EMAIL: required('FIREBASE_CLIENT_EMAIL'),
+    FIREBASE_CLIENT_ID: required('FIREBASE_CLIENT_ID'),
+    FIREBASE_AUTH_URI: required('FIREBASE_AUTH_URI'),
+    FIREBASE_TOKEN_URI: required('FIREBASE_TOKEN_URI'),
+    FIREBASE_AUTH_PROVIDER_X509_CERT_URL: required('FIREBASE_AUTH_PROVIDER_X509_CERT_URL'),
+    FIREBASE_CLIENT_X509_CERT_URL: required('FIREBASE_CLIENT_X509_CERT_URL'),
+    FIREBASE_UNIVERSE_DOMAIN: required('FIREBASE_UNIVERSE_DOMAIN'),
+    SENTRY_DSN: environment.SENTRY_DSN || undefined,
   };
-  if (hasUndefinedKeys(environmentVariables)) {
-    throw new Error('Missing environment variables production');
-  }
-  return environmentVariables;
 };
 
-const setEnvironmentVariables = async () => {
-  const envData = (await environmentVariablesClient()) as unknown as Record<string, string>;
-  const envString = Object.keys(envData)
-    .map(key => `${key}=${envData[key]}`)
-    .join('\n');
+if (require.main === module) {
+  dotenv.config();
+
   try {
-    fs.writeFileSync('.env', envString, 'utf8');
-    console.log('.env file has been updated with environment variables.');
+    environmentVariablesClient();
+    console.log('BeerPassport server runtime environment is configured.');
   } catch (error) {
-    console.error('Error writing .env file:', error);
+    // Missing variable names are safe to report; never log environment values.
+    const message =
+      error instanceof Error ? error.message : 'Invalid BeerPassport server runtime environment';
+    console.error(message);
+    process.exitCode = 1;
   }
-};
-
-setEnvironmentVariables();
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function hasUndefinedKeys(obj: Record<string, any>): boolean {
-  return Object.keys(obj).some(key => obj[key] === undefined);
 }

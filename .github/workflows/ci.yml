@@ -66,12 +66,80 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build canonical migration image
         run: docker build --build-arg VCS_REF="$GITHUB_SHA" -f Dockerfile.migrations -t beerpassport-migrations:ci .
+      - name: Bootstrap runtime login before preflight on disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          docker run --rm --network host -e PGPASSWORD=disposable \
+            -v "$PWD:/workspace:ro" postgres:16 \
+            psql -h 127.0.0.1 -U postgres -d beerpassport -v ON_ERROR_STOP=1 \
+            -f /workspace/server/db/server-runtime-role-bootstrap.sql
+          docker run --rm --network host -e PGPASSWORD=disposable postgres:16 \
+            psql -h 127.0.0.1 -U postgres -d beerpassport -v ON_ERROR_STOP=1 \
+            -c "ALTER ROLE beerpassport_server_runtime PASSWORD 'disposable'"
+          docker run --rm --network host -e PGPASSWORD=disposable postgres:16 \
+            psql -h 127.0.0.1 -U beerpassport_server_runtime -d beerpassport \
+            -v ON_ERROR_STOP=1 -c 'SELECT 1'
       - name: Apply and reapply migrations to disposable PostgreSQL
         env:
           DATABASE_URL: postgresql://postgres:disposable@127.0.0.1:5432/beerpassport?schema=public
         run: |
           docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
           docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
+      - name: Grant and verify runtime role after migrations
+        run: |
+          set -euo pipefail
+          docker run --rm --network host -e PGPASSWORD=disposable \
+            -v "$PWD:/workspace:ro" postgres:16 \
+            psql -h 127.0.0.1 -U postgres -d beerpassport -v ON_ERROR_STOP=1 \
+            -f /workspace/server/db/server-runtime-role.sql
+          docker run --rm --network host -e PGPASSWORD=disposable \
+            postgres:16 psql -h 127.0.0.1 -U postgres -d beerpassport \
+            -v ON_ERROR_STOP=1 -c "ALTER ROLE beerpassport_server_runtime PASSWORD 'disposable'"
+          docker run --rm --network host -e PGPASSWORD=disposable \
+            -v "$PWD:/workspace:ro" postgres:16 \
+            psql -h 127.0.0.1 -U beerpassport_server_runtime -d beerpassport \
+            -v ON_ERROR_STOP=1 -f /workspace/server/db/verify-server-runtime-role.sql
+
+      - name: Start the production application image and verify database health
+        env:
+          DATABASE_URL: postgresql://beerpassport_server_runtime:disposable@127.0.0.1:5432/beerpassport?schema=public
+          PORT: '3000'
+        run: |
+          set -euo pipefail
+          docker build --build-arg VCS_REF="$GITHUB_SHA" -f Dockerfile -t beerpassport-server:ci .
+          # Firebase Admin parses a real key at startup. Generate a disposable
+          # key locally and pass it in the same escaped format as the host env.
+          FIREBASE_PRIVATE_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | awk '{printf "%s\\n", $0}')"
+          export FIREBASE_PRIVATE_KEY
+          name=beerpassport-server-ci
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" --network host \
+            -e DATABASE_URL -e PORT \
+            -e FIREBASE_TYPE=service_account \
+            -e FIREBASE_PROJECT_ID=ci-test \
+            -e FIREBASE_PRIVATE_KEY_ID=ci-test \
+            -e FIREBASE_PRIVATE_KEY \
+            -e FIREBASE_CLIENT_EMAIL=ci-test@example.invalid \
+            -e FIREBASE_CLIENT_ID=ci-test \
+            -e FIREBASE_AUTH_URI=https://accounts.example.invalid/authorize \
+            -e FIREBASE_TOKEN_URI=https://accounts.example.invalid/token \
+            -e FIREBASE_AUTH_PROVIDER_X509_CERT_URL=https://accounts.example.invalid/certs \
+            -e FIREBASE_CLIENT_X509_CERT_URL=https://accounts.example.invalid/certs/ci-test \
+            -e FIREBASE_UNIVERSE_DOMAIN=example.invalid \
+            beerpassport-server:ci
+          unset FIREBASE_PRIVATE_KEY
+          for attempt in $(seq 1 30); do
+            if response="$(curl --fail --silent --max-time 2 http://127.0.0.1:3000/health)" &&
+              jq -e '.ok == true and .db == "ok"' <<< "$response" >/dev/null; then
+              echo 'Production application health check passed.'
+              exit 0
+            fi
+            [[ "$(docker inspect --format '{{.State.Running}}' "$name")" == true ]] || break
+            sleep 1
+          done
+          docker logs --tail 50 "$name"
+          echo 'Production application did not return healthy status' >&2
+          exit 1
 
   build-and-test:
     needs: changes

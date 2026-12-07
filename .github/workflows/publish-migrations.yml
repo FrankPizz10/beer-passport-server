@@ -39,11 +39,12 @@ jobs:
           test -z "$(git status --porcelain)"
           test -f Dockerfile.migrations
       - name: Configure scoped AWS publishing identity
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.BP_MIGRATION_PUBLISH_ROLE_ARN }}
           aws-region: us-east-1
-          allowed-account-ids: '149290600858'
+      - name: Verify AWS account
+        run: test "$(aws sts get-caller-identity --query Account --output text)" = '149290600858'
       - name: Verify immutable repository and log in
         run: |
           set -euo pipefail

@@ -7,6 +7,10 @@ RUN apk add --no-cache openssl
 # Keep image installs reproducible with the package manager used by the app.
 RUN npm install --global npm@10.9.4
 
+# Record the exact reviewed commit in the published OCI image metadata.
+ARG VCS_REF
+LABEL org.opencontainers.image.revision="${VCS_REF}"
+
 # The /app directory should act as the main application directory
 WORKDIR /beer-passport-server
 
@@ -20,9 +24,11 @@ COPY .babelrc ./
 # excludes .env from the build context. Previous images baked the build
 # machine's .env into a layer via `COPY .env ./`; those images must be
 # treated as containing exposed secrets (rotation is a separate, tracked
-# decision). Runtime configuration comes from the environment and from AWS
-# Secrets Manager via src/Environment/environmentVariablesClient.js, which
-# start:prod already runs first.
+# decision). Runtime configuration comes from the container process
+# environment. start:prod validates required values before the database
+# readiness check; it does not need AWS credentials or write runtime secrets
+# into the image or container filesystem. Local development may still supply
+# a .env file.
 
 # Copy local directories to the current local directory of our docker image (/app)
 COPY ./src ./src
@@ -41,8 +47,7 @@ COPY ./scripts ./scripts
 # (build:prod is unchanged and still works for the existing manual flow;
 # whether it stays or is replaced is Frank's decision, tracked in the
 # Phase 0 plan.)
-RUN npm ci\
-    && npm run build
+RUN npm ci && npm run build
 
 EXPOSE 3000
 

@@ -60,6 +60,19 @@ userRoutes.get('/api/userbyname/:user_name', async (req: Request, res: Response)
 // Get user by uid
 userRoutes.get('/api/userbyuid/', async (req: Request, res: Response) => {
   try {
+    // decodeUserToken lets a verified identity with no database row
+    // reach ONLY this handler (P0.9 review finding 1): res.locals.user
+    // is null in exactly that case, and the unambiguous answer is 404
+    // ("no profile for your own uid yet") — never the middleware 401
+    // that an invalid token gets, so the client can tell a missing
+    // profile apart from bad credentials. The lookup below is always
+    // by the caller's own authenticated uid; no client-supplied uid
+    // is read, so this route cannot expose another user's profile or
+    // existence.
+    if (!res.locals.user) {
+      res.statusCode = 404;
+      return res.json({ Error: 'User not found' });
+    }
     const user = await prismaCtx.prisma.users.findUnique({
       where: {
         uid: res.locals.user.uid,

@@ -18,11 +18,19 @@ import * as Sentry from '@sentry/node';
 import { Expo } from 'expo-server-sdk';
 import secureRoutes from './Routes/secure';
 import discoveryRoutes from './Routes/discovery';
+import {
+  logEvent,
+  logRequestError,
+  requestLogger,
+  sanitizeSentryEvent,
+  sanitizeSentryTransaction,
+} from './observability/logger';
+import { getHealthStatus } from './serverHealth';
 
 dotenv.config();
 
 const app: Express = express();
-const PORT = process.env.PORT;
+const PORT = process.env.PORT || '3000';
 export const expo = new Expo();
 
 // The native profiler may be unavailable in local Docker/Apple Silicon
@@ -35,6 +43,9 @@ const profilingIntegrations =
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
+  sendDefaultPii: false,
+  beforeSend: event => sanitizeSentryEvent(event),
+  beforeSendTransaction: event => sanitizeSentryTransaction(event),
   integrations: [
     // enable HTTP calls tracing
     new Sentry.Integrations.Http({ tracing: true }),
@@ -42,10 +53,7 @@ Sentry.init({
     new Sentry.Integrations.Express({ app }),
     ...profilingIntegrations,
   ],
-  // Performance Monitoring
   tracesSampleRate: 1.0,
-  // Set sampling rate for profiling - this is relative to tracesSampleRate
-  profilesSampleRate: 1.0,
 });
 
 // The request handler must be the first middleware on the app
@@ -53,6 +61,10 @@ app.use(Sentry.Handlers.requestHandler());
 
 // TracingHandler creates a trace for every incoming request
 app.use(Sentry.Handlers.tracingHandler());
+
+// Keep request telemetry before parsers and routes so failed parses, auth
+// failures, and normal route responses all produce one access record.
+app.use(requestLogger);
 
 app.use(
   bodyParser.urlencoded({
@@ -62,6 +74,13 @@ app.use(
 
 app.use(bodyParser.json());
 app.use(cors());
+
+// Keep an unauthenticated application and database readiness check available
+// to the deployment health probe. It returns no database details.
+app.get('/health', async (_req: Request, res: Response) => {
+  const health = await getHealthStatus();
+  return res.status(health.statusCode).json(health.body);
+});
 
 // The /api/v1 discovery router is mounted before the generic /api mount so
 // its routes pass through decodeUserToken exactly once (the /api prefix
@@ -102,11 +121,12 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   if (res.headersSent) {
     return next(err);
   }
+  logRequestError(err, String(res.locals.requestId || 'unknown'));
   return res.status(500).json({ Error: 'Something went wrong' });
 });
 
 export const prismaCtx = createContext();
 
 export const server = app.listen(PORT, () => {
-  console.log(`⚡️[server]: Beer Passport Server is running at http://localhost:${PORT}`);
+  logEvent('info', 'server_started', { port: PORT || null });
 });
