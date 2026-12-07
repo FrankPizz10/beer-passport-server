@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const csv = require('csv-parser');
 const { PrismaClient } = require('@prisma/client');
+const { PrismaPg } = require('@prisma/adapter-pg');
 
 const databaseUrl = process.env.DATABASE_URL;
 const database = databaseUrl ? new URL(databaseUrl) : null;
@@ -18,7 +19,9 @@ if (
   );
 }
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: databaseUrl }),
+});
 const DATA_DIRECTORY = path.join(__dirname, '..', 'data');
 const BATCH_SIZE = 500;
 

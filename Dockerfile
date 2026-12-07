@@ -48,7 +48,7 @@ COPY ./scripts ./scripts
 # (build:prod is unchanged and still works for the existing manual flow;
 # whether it stays or is replaced is Frank's decision, tracked in the
 # Phase 0 plan.)
-RUN npm ci && npm run build
+RUN npm ci && npx prisma generate && npm run build
 
 EXPOSE 3000
 

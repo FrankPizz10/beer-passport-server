@@ -28,11 +28,14 @@
  * run against a built checkout with only @prisma/client available.
  */
 const { PrismaClient } = require('@prisma/client');
+const { PrismaPg } = require('@prisma/adapter-pg');
 
 const APPLY = process.argv.includes('--apply');
 
 async function main() {
-  const prisma = new PrismaClient();
+  const prisma = new PrismaClient({
+    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+  });
   try {
     const [collections, users] = await Promise.all([
       prisma.collections.findMany({
