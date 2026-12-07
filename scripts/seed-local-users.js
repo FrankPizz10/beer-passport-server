@@ -1,4 +1,5 @@
 const { PrismaClient } = require('@prisma/client');
+const { PrismaPg } = require('@prisma/adapter-pg');
 const admin = require('firebase-admin');
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -59,7 +60,9 @@ const TEST_USERS = [
   },
 ];
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: databaseUrl }),
+});
 const firebaseApp = admin.initializeApp(
   { projectId: process.env.FIREBASE_PROJECT_ID },
   'local-test-user-seeder',

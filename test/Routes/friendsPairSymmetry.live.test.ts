@@ -32,8 +32,8 @@ import { prismaCtx } from '../../src/index';
 
 jest.mock('../../src/index', () => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { PrismaClient: prismaClientCtor } = require('@prisma/client');
-  return { prismaCtx: { prisma: new prismaClientCtor() } };
+  const { createPrismaClient } = require('../../context');
+  return { prismaCtx: { prisma: createPrismaClient() } };
 });
 jest.mock('../../src/Notifications/sendNotifications', () => ({
   sendNotifications: jest.fn(),

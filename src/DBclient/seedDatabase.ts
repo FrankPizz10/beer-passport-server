@@ -1,4 +1,5 @@
 import { Prisma, PrismaClient } from '@prisma/client';
+import { createPrismaClient } from '../../context';
 
 const getDataFromProd = async (filepath: string) => {
   if (process.env.ENVIRONMENT == 'PROD') {
@@ -39,16 +40,7 @@ export const seedDatabase = async (prismaClient: PrismaClient) => {
   }
 };
 
-const seedBeers = async (
-  prisma: Omit<
-    PrismaClient<
-      Prisma.PrismaClientOptions,
-      never,
-      Prisma.RejectOnNotFound | Prisma.RejectPerOperation | undefined
-    >,
-    '$connect' | '$disconnect' | '$on' | '$transaction' | '$use'
-  >,
-) => {
+const seedBeers = async (prisma: Prisma.TransactionClient) => {
   if ((await prisma.beers.count()) > 0) {
     return;
   }
@@ -90,16 +82,7 @@ const seedBeers = async (
   }
 };
 
-const seedBreweries = async (
-  prisma: Omit<
-    PrismaClient<
-      Prisma.PrismaClientOptions,
-      never,
-      Prisma.RejectOnNotFound | Prisma.RejectPerOperation | undefined
-    >,
-    '$connect' | '$disconnect' | '$on' | '$transaction' | '$use'
-  >,
-) => {
+const seedBreweries = async (prisma: Prisma.TransactionClient) => {
   if ((await prisma.breweries.count()) > 0) {
     return;
   }
@@ -139,16 +122,7 @@ const seedBreweries = async (
   console.log('Breweries seeded...');
 };
 
-const seedStyles = async (
-  prisma: Omit<
-    PrismaClient<
-      Prisma.PrismaClientOptions,
-      never,
-      Prisma.RejectOnNotFound | Prisma.RejectPerOperation | undefined
-    >,
-    '$connect' | '$disconnect' | '$on' | '$transaction' | '$use'
-  >,
-) => {
+const seedStyles = async (prisma: Prisma.TransactionClient) => {
   if ((await prisma.styles.count()) > 0) {
     return;
   }
@@ -172,16 +146,7 @@ const seedStyles = async (
   console.log('Styles seeded...');
 };
 
-const seedCategories = async (
-  prisma: Omit<
-    PrismaClient<
-      Prisma.PrismaClientOptions,
-      never,
-      Prisma.RejectOnNotFound | Prisma.RejectPerOperation | undefined
-    >,
-    '$connect' | '$disconnect' | '$on' | '$transaction' | '$use'
-  >,
-) => {
+const seedCategories = async (prisma: Prisma.TransactionClient) => {
   if ((await prisma.categories.count()) > 0) {
     return;
   }
@@ -199,16 +164,7 @@ const seedCategories = async (
   console.log('Categories seeded...');
 };
 
-const seedUsers = async (
-  prisma: Omit<
-    PrismaClient<
-      Prisma.PrismaClientOptions,
-      never,
-      Prisma.RejectOnNotFound | Prisma.RejectPerOperation | undefined
-    >,
-    '$connect' | '$disconnect' | '$on' | '$transaction' | '$use'
-  >,
-) => {
+const seedUsers = async (prisma: Prisma.TransactionClient) => {
   if ((await prisma.users.count()) > 0) {
     return;
   }
@@ -250,16 +206,7 @@ const seedUsers = async (
   console.log('Users seeded...');
 };
 
-const seedCollections = async (
-  prisma: Omit<
-    PrismaClient<
-      Prisma.PrismaClientOptions,
-      never,
-      Prisma.RejectOnNotFound | Prisma.RejectPerOperation | undefined
-    >,
-    '$connect' | '$disconnect' | '$on' | '$transaction' | '$use'
-  >,
-) => {
+const seedCollections = async (prisma: Prisma.TransactionClient) => {
   if ((await prisma.collections.count()) > 0) {
     return;
   }
@@ -301,7 +248,7 @@ function parseId(id: string): number | undefined {
 
 // Run only when explicitly invoked after compiling: node dist/src/DBclient/seedDatabase.js
 if (require.main === module) {
-  const prismaClient = new PrismaClient();
+  const prismaClient = createPrismaClient();
   seedDatabase(prismaClient)
     .catch(() => {
       process.exitCode = 1;
