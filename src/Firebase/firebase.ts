@@ -3,9 +3,9 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const firebaseAuthEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+const FIREBASE_AUTH_EMULATOR_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST;
 
-if (firebaseAuthEmulatorHost) {
+if (FIREBASE_AUTH_EMULATOR_HOST) {
   // The local Auth Emulator accepts unsigned emulator tokens. A project ID is
   // sufficient; never load a production service-account key for local work.
   admin.initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID });

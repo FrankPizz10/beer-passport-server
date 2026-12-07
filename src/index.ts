@@ -36,10 +36,13 @@ export const expo = new Expo();
 // The native profiler may be unavailable in local Docker/Apple Silicon
 // environments. It is only needed for the deployed Sentry setup, so load it
 // when that integration is configured and outside local DEV mode.
-const profilingIntegrations =
+const PROFILING_INTEGRATIONS =
   process.env.ENVIRONMENT === 'DEV' || !process.env.SENTRY_DSN
     ? []
-    : [new (require('@sentry/profiling-node').ProfilingIntegration)()];
+    : [
+        // eslint-disable-next-line @typescript-eslint/no-var-requires, import/no-extraneous-dependencies
+        new (require('@sentry/profiling-node').ProfilingIntegration)(),
+      ];
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
@@ -51,7 +54,7 @@ Sentry.init({
     new Sentry.Integrations.Http({ tracing: true }),
     // enable Express.js middleware tracing
     new Sentry.Integrations.Express({ app }),
-    ...profilingIntegrations,
+    ...PROFILING_INTEGRATIONS,
   ],
   tracesSampleRate: 1.0,
 });
