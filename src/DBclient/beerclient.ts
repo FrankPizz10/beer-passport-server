@@ -1,4 +1,3 @@
-import { Prisma } from '@prisma/client';
 import { prismaCtx } from '../index';
 
 export const getBeerByCategory = async (cat: string) => {
@@ -207,7 +206,7 @@ export const getTrendingBeers = async (beerQuantity: number, catId?: number) => 
 };
 
 const getTopBeersHelper = async (
-  topBeers: Prisma.PickArray<Prisma.User_beersGroupByOutputType, 'beer_id'[]>[],
+  topBeers: { beer_id: number }[],
   beerQuantity: number,
   catId?: number,
 ) => {

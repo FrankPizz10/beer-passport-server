@@ -7,7 +7,7 @@ import {
   updateUserPrivacy,
 } from '../DBclient/userclient';
 import { checkValidUserName } from '../Utils';
-import { PrismaClientKnownRequestError } from '@prisma/client/runtime';
+import { Prisma } from '@prisma/client';
 
 const userRoutes: Express = express();
 
@@ -154,7 +154,7 @@ userRoutes.post('/api/users', async (req: Request, res: Response) => {
     });
     return res.send(user);
   } catch (err) {
-    if (err instanceof PrismaClientKnownRequestError) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError) {
       res.statusCode = 400;
       return res.json({ Error: 'User already exists' });
     }

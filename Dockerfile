@@ -1,7 +1,7 @@
-# Start your image with a node base image
+# Prisma 7 supports Node 24 and uses the Node.js PostgreSQL driver adapter.
 FROM node:24-alpine
 
-# Prisma 4.14's PostgreSQL engine requires OpenSSL in the Alpine image.
+# Prisma CLI's PostgreSQL migration engine requires OpenSSL in the Alpine image.
 RUN apk add --no-cache openssl
 
 # Keep image installs reproducible with the package manager used by the app.
@@ -18,6 +18,7 @@ WORKDIR /beer-passport-server
 COPY package*.json ./
 COPY tsconfig.json ./
 COPY context.ts ./
+COPY prisma.config.ts ./
 COPY .babelrc ./
 
 # SECURITY (P0.2): no .env file is copied into this image, and .dockerignore
