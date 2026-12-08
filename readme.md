@@ -71,16 +71,29 @@ synthetic Auth Emulator accounts and matching Postgres profiles and activity:
 docker compose -f docker-compose.local.yml exec api node scripts/seed-local-users.js
 ```
 
+If the local fixture users already exist and you only need to provision the
+admin UI accounts, add `--admin-only`. This refreshes the owner/admin sign-in
+accounts and their profiles and creates the admin grant without reseeding the
+other fixture users, relationships, or sample activity:
+
+```sh
+docker compose -f docker-compose.local.yml exec api node scripts/seed-local-users.js --admin-only
+```
+
 All accounts use password `LocalBeerPassport123!`:
 
-| Email | Fixture state |
-| --- | --- |
-| `alex@beerpassport.test` | Public profile, completed collection, earned badge, friend connection |
-| `jamie@beerpassport.test` | Public profile, partial collection progress, notification |
-| `casey@beerpassport.test` | Private profile, incoming follow request and notification |
-| `riley@beerpassport.test` | New public profile with no activity |
+| Email | Local admin role | Fixture state |
+| --- | --- | --- |
+| `alex@beerpassport.test` | Owner (`ADMIN_OWNER_UID=local-alex`) | Public profile, completed collection, earned badge, friend connection |
+| `jamie@beerpassport.test` | Admin (grant created by the seeder) | Public profile, partial collection progress, notification |
+| `casey@beerpassport.test` | User | Private profile, incoming follow request and notification |
+| `riley@beerpassport.test` | User | New public profile with no activity |
 
 The seeder requires the local Postgres database and Firebase Auth Emulator.
+It grants `local-jamie` admin access by `local-alex` once and records the
+matching `admin_access_events` entry. `local-alex` is the owner when the admin
+API runs with `ADMIN_OWNER_UID=local-alex`. Rerunning the seeder refreshes the
+test accounts and fixtures without duplicating that admin grant or audit event.
 These fixed credentials are for local testing only.
 
 Stop the API and database while preserving local data:

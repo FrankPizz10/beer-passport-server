@@ -195,6 +195,22 @@ async function seedRelationships(profiles) {
   }
 }
 
+async function seedLocalAdminAccess() {
+  const ownerUid = 'local-alex';
+  const adminUid = 'local-jamie';
+  await prisma.$transaction(async tx => {
+    const inserted = await tx.admin_access_grants.createMany({
+      data: [{ uid: adminUid, granted_by_uid: ownerUid }],
+      skipDuplicates: true,
+    });
+    if (inserted.count === 1) {
+      await tx.admin_access_events.create({
+        data: { target_uid: adminUid, actor_uid: ownerUid, action: 'grant' },
+      });
+    }
+  });
+}
+
 async function seedActivity(profiles) {
   const collectionNames = ['Local Fresh Finds', 'Local Classic Styles', 'Local Beer World Tour'];
   const collections = await prisma.collections.findMany({
@@ -233,17 +249,29 @@ async function seedActivity(profiles) {
 }
 
 async function main() {
+  const adminOnly = process.argv.includes('--admin-only');
+  const usersToSeed = adminOnly
+    ? TEST_USERS.filter(testUser => ['local-alex', 'local-jamie'].includes(testUser.uid))
+    : TEST_USERS;
   const profiles = new Map();
-  for (const testUser of TEST_USERS) {
+  for (const testUser of usersToSeed) {
     await upsertAuthUser(testUser);
     profiles.set(testUser.uid, await upsertProfile(testUser));
   }
-  await seedRelationships(profiles);
-  await seedActivity(profiles);
+  if (!adminOnly) {
+    await seedRelationships(profiles);
+    await seedActivity(profiles);
+  }
+  await seedLocalAdminAccess();
 
-  console.log('Local Firebase Auth Emulator users and matching Postgres profiles are ready.');
-  console.log(`Sign-in password for all four test users: ${LOCAL_TEST_PASSWORD}`);
-  for (const testUser of TEST_USERS) console.log(`  ${testUser.email}`);
+  console.log('Local Firebase Auth Emulator users, Postgres profiles, and admin roles are ready.');
+  const passwordAudience = adminOnly ? 'local admin accounts' : 'all four test users';
+  console.log(`Sign-in password for ${passwordAudience}: ${LOCAL_TEST_PASSWORD}`);
+  for (const testUser of usersToSeed) {
+    const role =
+      testUser.uid === 'local-alex' ? 'owner' : testUser.uid === 'local-jamie' ? 'admin' : 'user';
+    console.log(`  ${testUser.email} (${role})`);
+  }
 }
 
 main()
