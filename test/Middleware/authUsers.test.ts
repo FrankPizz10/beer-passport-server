@@ -307,6 +307,25 @@ describe('decodeAdminToken', () => {
     expect(res.locals.firebaseUid).toBe('firebase-uid-1');
   });
 
+  it('binds the admin identity to the token, not a supplied artwork actor', async () => {
+    mockVerifyIdToken.mockResolvedValue({
+      uid: 'firebase-uid-1',
+      user_id: 'firebase-uid-1',
+      admin: true,
+    });
+    mockGetUserByUid.mockResolvedValue(dbUser);
+    const { req, res, next } = makeReqRes({
+      authorization: 'Bearer good',
+      method: 'POST',
+      path: '/admin/artwork/assignments',
+    });
+    req.body = { actor_uid: 'other-user' };
+    await decodeAdminToken(req, res, next);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(mockGetUserByUid).toHaveBeenCalledWith('firebase-uid-1');
+    expect(res.locals.firebaseUid).toBe('firebase-uid-1');
+  });
+
   it('returns 401 for a valid admin token whose uid has no database row', async () => {
     mockVerifyIdToken.mockResolvedValue({
       uid: 'firebase-uid-9',
