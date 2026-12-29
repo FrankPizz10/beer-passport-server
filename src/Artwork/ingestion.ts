@@ -288,6 +288,8 @@ async function prepare(
 
 const ORDER: ArtworkVariant[] = ['day', 'night', 'transparent', 'other'];
 type Prepared = Awaited<ReturnType<typeof prepare>>;
+type PreparedVariant = { name: ArtworkVariant; slot: string; sha256: string; data: Prepared };
+let activeIngestions = 0;
 const missing = (e: unknown) =>
   (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
 
@@ -297,32 +299,110 @@ export class ArtworkIngestion {
     private readonly _db: PrismaClient,
     private readonly _store: ArtworkObjectStore,
     policy: ArtworkIngestionPolicy,
+    private readonly _requestTimeoutMs = 8000,
   ) {
+    if (!Number.isInteger(_requestTimeoutMs) || _requestTimeoutMs < 1 || _requestTimeoutMs > 8000)
+      fail('invalid storage deadline');
     // Isolate the reviewed policy from later caller mutation.
     this._policy = structuredClone(policy);
   }
 
-  private async _storeVerified(key: string, bytes: Buffer, contentType: string) {
-    try {
-      await this._store.put(key, bytes, contentType);
-    } catch (error) {
-      // An identical immutable object can already exist after a retry.
-      if (missing(error) !== 412) throw error;
+  private async _request<T>(
+    signal: AbortSignal,
+    operation: (requestSignal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      signal.throwIfAborted();
+      const request = AbortSignal.any([signal, AbortSignal.timeout(this._requestTimeoutMs)]);
+      let onAbort!: () => void;
+      const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(request.reason);
+        request.addEventListener('abort', onAbort, { once: true });
+      });
+      try {
+        return await Promise.race([operation(request), aborted]);
+      } catch (error) {
+        const status = missing(error);
+        if (
+          signal.aborted ||
+          attempt === 1 ||
+          (!request.aborted && status !== 429 && !(status && status >= 500))
+        )
+          throw error;
+      } finally {
+        request.removeEventListener('abort', onAbort);
+      }
     }
-    const head = await this._store.head(key);
-    if (
-      head.size !== bytes.length ||
-      head.contentType !== contentType ||
-      head.sha256 !== sha(bytes)
-    )
-      fail('stored metadata mismatch');
-    if (!(await this._store.get(key)).equals(bytes)) fail('stored bytes mismatch');
+    return fail('storage retry exhausted');
+  }
+
+  private async _objects(
+    assetId: number,
+    versionId: number,
+    prepared: PreparedVariant[],
+    signal: AbortSignal,
+    write: boolean,
+  ) {
+    const verify = async (key: string, bytes: Buffer, contentType: string) => {
+      if (write) {
+        try {
+          await this._request(signal, s => this._store.put(key, bytes, contentType, s));
+        } catch (error) {
+          if (missing(error) !== 412) throw error;
+        }
+      }
+      const head = await this._request(signal, s => this._store.head(key, s));
+      if (
+        head.size !== bytes.length ||
+        head.contentType !== contentType ||
+        head.sha256 !== sha(bytes)
+      )
+        fail('stored metadata mismatch');
+      if (!(await this._request(signal, s => this._store.get(key, s))).equals(bytes))
+        fail('stored bytes mismatch');
+    };
+    for (const p of prepared) {
+      await verify(
+        artworkMasterKey(assetId, versionId, p.name, p.sha256),
+        p.data.bytes,
+        mime[p.data.format],
+      );
+      for (const d of p.data.derivatives) {
+        await verify(
+          artworkDerivativeKey(
+            assetId,
+            versionId,
+            p.name,
+            p.slot.replace('.', '_'),
+            d.width,
+            d.sha256,
+          ),
+          d.bytes,
+          mime.png,
+        );
+      }
+    }
   }
 
   async ingest(
     identity: string,
     submissions: Partial<Record<ArtworkVariant, ArtworkSubmission>>,
     actorUid: string,
+  ) {
+    if (activeIngestions >= 2) fail('ingestion busy');
+    activeIngestions++;
+    try {
+      return await this._ingest(identity, submissions, actorUid, AbortSignal.timeout(120000));
+    } finally {
+      activeIngestions--;
+    }
+  }
+
+  private async _ingest(
+    identity: string,
+    submissions: Partial<Record<ArtworkVariant, ArtworkSubmission>>,
+    actorUid: string,
+    signal: AbortSignal,
   ) {
     if (
       !validText(identity, 100) ||
@@ -412,11 +492,12 @@ export class ArtworkIngestion {
     const pixels = inputs.reduce((n, i) => n + i.spec.width * i.spec.height * 14, 0);
     if (slotNames.size > limits.slots || pixels > limits.pixels) fail('output budget exceeded');
     const prepared = await processImage(async () => {
-      const out: { name: ArtworkVariant; slot: string; data: Prepared }[] = [];
+      const out: PreparedVariant[] = [];
       for (const i of inputs)
         out.push({
           name: i.name,
           slot: i.slot,
+          sha256: i.entry.sha256,
           data: await prepare(i.entry, i.bytes, approved.role, [[i.slot, i.spec]]),
         });
       return out;
@@ -431,186 +512,202 @@ export class ArtworkIngestion {
         }
       });
     }
-    const result = await this._db.$transaction(
-      async tx => {
-        // Serialize identity creation and version numbering across processes.
-        // Lock collisions only serialize unrelated identities.
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`artwork-ingest:${identity}`}, 0))::text`;
-        const ids = await tx.$queryRaw<
-          { id: number }[]
-        >`SELECT id FROM artwork_assets WHERE split_part(provenance_source_ref, '|', 1) = ${identity}`;
-        const matches = await tx.artwork_assets.findMany({
-          where: { id: { in: ids.map(row => row.id) } },
-        });
-        if (matches.length > 1) fail('ambiguous existing identity');
-        let asset = matches[0];
-        if (asset) {
-          await tx.$queryRaw`SELECT id FROM artwork_assets WHERE id = ${asset.id} FOR UPDATE`;
-          asset = await tx.artwork_assets.findUniqueOrThrow({ where: { id: asset.id } });
-          if (
-            asset.role !== approved.role ||
-            asset.provenance_source_ref !== ref ||
-            asset.provenance_source_kind !== approved.provenance.kind ||
-            asset.rights_status !==
-              (approved.provenance.kind === 'owner_confirmed' ? 'owned' : 'licensed') ||
-            asset.status === 'retired'
-          )
-            fail('existing identity conflicts with approval');
-        } else {
-          asset = await tx.artwork_assets.create({
-            data: {
-              role: approved.role,
-              title: approved.title,
-              status: 'draft',
-              provenance_source_kind: approved.provenance.kind,
-              provenance_source_ref: ref,
-              rights_status: approved.provenance.kind === 'owner_confirmed' ? 'owned' : 'licensed',
-              created_by_uid: actorUid,
-            },
+    // Allocate an ID without creating a visible version. PostgreSQL sequences do
+    // not reuse rolled-back values. Only the final transaction inserts a draft.
+    let candidate: { assetId: number; versionId: number } | undefined;
+    let verifiedId: number | undefined;
+    for (let round = 0; round < 6; round++) {
+      signal.throwIfAborted();
+      const step = await this._db.$transaction(
+        async tx => {
+          await tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
+          await tx.$executeRaw`SET LOCAL statement_timeout = '4s'`;
+          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`artwork-ingest:${identity}`}, 0))::text`;
+          const ids = await tx.$queryRaw<
+            { id: number }[]
+          >`SELECT id FROM artwork_assets WHERE split_part(provenance_source_ref, '|', 1) = ${identity}`;
+          const matches = await tx.artwork_assets.findMany({
+            where: { id: { in: ids.map(row => row.id) } },
           });
-        }
-        const versions = await tx.artwork_versions.findMany({
-          where: { asset_id: asset.id },
-          orderBy: { version_number: 'desc' },
-          include: { variants: { include: { derivatives: true } } },
-        });
-        // Match the complete set, including derivative bytes and slot sizes.
-        for (const v of versions) {
-          // Drafts can be reviewed and approved versions remain usable. Superseded
-          // versions are reserved for explicit rollback, and retired versions
-          // require explicit un-retirement. Neither is an active ingest result.
-          if (v.status !== 'draft' && v.status !== 'approved') continue;
-          const same =
-            v.variants.length === prepared.length &&
-            prepared.every(p => {
-              const old = v.variants.find(x => x.variant === p.name);
-              return (
-                old &&
-                old.master_sha256 === sha(p.data.bytes) &&
-                old.width === p.data.width &&
-                old.height === p.data.height &&
-                old.alpha_channel === p.data.alpha &&
-                old.derivatives.length === p.data.derivatives.length &&
-                p.data.derivatives.every(d =>
-                  old.derivatives.some(
-                    o =>
-                      o.slot_class === p.slot &&
-                      o.width === d.width &&
-                      o.height === d.height &&
-                      o.format === d.format &&
-                      o.byte_size === d.bytes.length &&
-                      o.sha256 === d.sha256,
-                  ),
-                )
-              );
-            });
-          if (same) {
-            // Verify retained objects before reporting an idempotent success.
-            for (const p of prepared) {
-              const old = v.variants.find(x => x.variant === p.name)!;
-              const masterKey = artworkMasterKey(asset.id, v.id, p.name, sha(p.data.bytes));
-              if (old.master_storage_ref !== masterKey) fail('existing master reference mismatch');
-              await this._verifyExisting(masterKey, p.data.bytes, mime[p.data.format]);
-              for (const d of p.data.derivatives) {
-                const key = artworkDerivativeKey(
-                  asset.id,
-                  v.id,
-                  p.name,
-                  p.slot.replace('.', '_'),
-                  d.width,
-                  d.sha256,
-                );
-                if (!old.derivatives.some(o => o.storage_ref === key))
-                  fail('existing derivative reference mismatch');
-                await this._verifyExisting(key, d.bytes, mime.png);
-              }
-            }
-            return { assetId: asset.id, versionId: v.id, reused: true };
-          }
-        }
-        const first = prepared[0].data;
-        const version = await tx.artwork_versions.create({
-          data: {
-            asset_id: asset.id,
-            version_number: (versions[0]?.version_number ?? 0) + 1,
-            status: 'draft',
-            master_sha256: sha(first.bytes),
-            width: first.width,
-            height: first.height,
-            alpha_channel: first.alpha,
-            created_by_uid: actorUid,
-          },
-        });
-        for (const p of prepared) {
-          const digest = sha(p.data.bytes);
-          const masterKey = artworkMasterKey(asset.id, version.id, p.name, digest);
-          await this._storeVerified(masterKey, p.data.bytes, mime[p.data.format]);
-          const variant = await tx.artwork_variants.create({
-            data: {
-              version_id: version.id,
-              variant: p.name,
-              master_storage_ref: masterKey,
-              master_sha256: digest,
-              width: p.data.width,
-              height: p.data.height,
-              alpha_channel: p.data.alpha,
-            },
-          });
-          for (const d of p.data.derivatives) {
-            const key = artworkDerivativeKey(
-              asset.id,
-              version.id,
-              p.name,
-              p.slot.replace('.', '_'),
-              d.width,
-              d.sha256,
-            );
-            await this._storeVerified(key, d.bytes, mime.png);
-            await tx.artwork_derivatives.create({
+          if (matches.length > 1) fail('ambiguous existing identity');
+          let asset = matches[0];
+          if (asset) {
+            await tx.$queryRaw`SELECT id FROM artwork_assets WHERE id = ${asset.id} FOR UPDATE`;
+            asset = await tx.artwork_assets.findUniqueOrThrow({ where: { id: asset.id } });
+            if (
+              asset.role !== approved.role ||
+              asset.provenance_source_ref !== ref ||
+              asset.provenance_source_kind !== approved.provenance.kind ||
+              asset.rights_status !==
+                (approved.provenance.kind === 'owner_confirmed' ? 'owned' : 'licensed') ||
+              asset.status === 'retired'
+            )
+              fail('existing identity conflicts with approval');
+          } else {
+            if (candidate) fail('asset disappeared during ingestion');
+            asset = await tx.artwork_assets.create({
               data: {
-                variant_id: variant.id,
-                slot_class: p.slot,
-                width: d.width,
-                height: d.height,
-                format: d.format,
-                byte_size: d.bytes.length,
-                sha256: d.sha256,
-                storage_ref: key,
+                role: approved.role,
+                title: approved.title,
+                status: 'draft',
+                provenance_source_kind: approved.provenance.kind,
+                provenance_source_ref: ref,
+                rights_status:
+                  approved.provenance.kind === 'owner_confirmed' ? 'owned' : 'licensed',
+                created_by_uid: actorUid,
               },
             });
           }
-        }
-        const primary = prepared[0];
-        await tx.artwork_versions.update({
-          where: { id: version.id },
-          data: {
-            master_storage_ref: artworkMasterKey(
-              asset.id,
-              version.id,
-              primary.name,
-              sha(primary.data.bytes),
-            ),
-          },
-        });
-        return { assetId: asset.id, versionId: version.id, reused: false };
-      },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-        maxWait: 10000,
-        timeout: 180000,
-      },
-    );
-    return { ...result, previews };
-  }
-
-  private async _verifyExisting(key: string, bytes: Buffer, contentType: string) {
-    const head = await this._store.head(key);
-    if (
-      head.size !== bytes.length ||
-      head.contentType !== contentType ||
-      head.sha256 !== sha(bytes) ||
-      !(await this._store.get(key)).equals(bytes)
-    )
-      fail('existing object mismatch');
+          if (candidate && candidate.assetId !== asset.id) fail('asset changed during ingestion');
+          const versions = await tx.artwork_versions.findMany({
+            where: {
+              asset_id: asset.id,
+              master_sha256: prepared[0].sha256,
+              status: { in: ['draft', 'approved'] },
+            },
+            orderBy: { version_number: 'desc' },
+            include: { variants: { include: { derivatives: true } } },
+          });
+          const matching = versions.find(v => {
+            const primary = prepared[0];
+            return (
+              v.master_sha256 === primary.sha256 &&
+              v.width === primary.data.width &&
+              v.height === primary.data.height &&
+              v.alpha_channel === primary.data.alpha &&
+              v.master_storage_ref ===
+                artworkMasterKey(asset.id, v.id, primary.name, primary.sha256) &&
+              v.variants.length === prepared.length &&
+              prepared.every(p => {
+                const old = v.variants.find(x => x.variant === p.name);
+                return (
+                  old &&
+                  old.master_sha256 === p.sha256 &&
+                  old.master_storage_ref === artworkMasterKey(asset.id, v.id, p.name, p.sha256) &&
+                  old.width === p.data.width &&
+                  old.height === p.data.height &&
+                  old.alpha_channel === p.data.alpha &&
+                  old.derivatives.length === p.data.derivatives.length &&
+                  p.data.derivatives.every(d =>
+                    old.derivatives.some(
+                      o =>
+                        o.slot_class === p.slot &&
+                        o.width === d.width &&
+                        o.height === d.height &&
+                        o.format === d.format &&
+                        o.byte_size === d.bytes.length &&
+                        o.sha256 === d.sha256 &&
+                        o.storage_ref ===
+                          artworkDerivativeKey(
+                            asset.id,
+                            v.id,
+                            p.name,
+                            p.slot.replace('.', '_'),
+                            d.width,
+                            d.sha256,
+                          ),
+                    ),
+                  )
+                );
+              })
+            );
+          });
+          // Recheck eligibility and all references under the same asset lock used
+          // by retirement. A prior verification alone never authorizes reuse.
+          if (matching) {
+            if (matching.id === verifiedId)
+              return {
+                kind: 'done' as const,
+                assetId: asset.id,
+                versionId: matching.id,
+                reused: true,
+              };
+            return { kind: 'verify' as const, assetId: asset.id, versionId: matching.id };
+          }
+          if (!candidate) {
+            const [allocated] = await tx.$queryRaw<
+              { id: number }[]
+            >`SELECT nextval(pg_get_serial_sequence('artwork_versions', 'id'))::int AS id`;
+            return { kind: 'upload' as const, assetId: asset.id, versionId: allocated.id };
+          }
+          // The candidate objects have already been verified outside this transaction.
+          const latest = await tx.artwork_versions.findFirst({
+            where: { asset_id: asset.id },
+            orderBy: { version_number: 'desc' },
+            select: { version_number: true },
+          });
+          const first = prepared[0];
+          const version = await tx.artwork_versions.create({
+            data: {
+              id: candidate.versionId,
+              asset_id: asset.id,
+              version_number: (latest?.version_number ?? 0) + 1,
+              status: 'draft',
+              master_sha256: first.sha256,
+              width: first.data.width,
+              height: first.data.height,
+              alpha_channel: first.data.alpha,
+              created_by_uid: actorUid,
+              master_storage_ref: artworkMasterKey(
+                asset.id,
+                candidate.versionId,
+                first.name,
+                first.sha256,
+              ),
+            },
+          });
+          for (const p of prepared) {
+            const variant = await tx.artwork_variants.create({
+              data: {
+                version_id: version.id,
+                variant: p.name,
+                master_storage_ref: artworkMasterKey(asset.id, version.id, p.name, p.sha256),
+                master_sha256: p.sha256,
+                width: p.data.width,
+                height: p.data.height,
+                alpha_channel: p.data.alpha,
+              },
+            });
+            for (const d of p.data.derivatives) {
+              await tx.artwork_derivatives.create({
+                data: {
+                  variant_id: variant.id,
+                  slot_class: p.slot,
+                  width: d.width,
+                  height: d.height,
+                  format: d.format,
+                  byte_size: d.bytes.length,
+                  sha256: d.sha256,
+                  storage_ref: artworkDerivativeKey(
+                    asset.id,
+                    version.id,
+                    p.name,
+                    p.slot.replace('.', '_'),
+                    d.width,
+                    d.sha256,
+                  ),
+                },
+              });
+            }
+          }
+          return { kind: 'done' as const, assetId: asset.id, versionId: version.id, reused: false };
+        },
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+          maxWait: 3000,
+          timeout: 5000,
+        },
+      );
+      if (step.kind === 'done')
+        return { assetId: step.assetId, versionId: step.versionId, reused: step.reused, previews };
+      if (step.kind === 'upload') {
+        candidate = { assetId: step.assetId, versionId: step.versionId };
+        await this._objects(candidate.assetId, candidate.versionId, prepared, signal, true);
+      } else {
+        await this._objects(step.assetId, step.versionId, prepared, signal, false);
+        verifiedId = step.versionId;
+      }
+    }
+    return fail('concurrent lifecycle changes, retry ingestion');
   }
 }

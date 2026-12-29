@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import {
   CreateBucketCommand,
   DeleteObjectCommand,
@@ -156,6 +157,7 @@ export class ArtworkStorage {
       requestChecksumCalculation: 'WHEN_REQUIRED' as const,
       responseChecksumValidation: 'WHEN_REQUIRED' as const,
       ignoreConfiguredEndpointUrls: true,
+      maxAttempts: 1,
     };
     if (config.mode === 'local') {
       // Validate even when the caller constructs the configuration directly.
@@ -187,7 +189,12 @@ export class ArtworkStorage {
     }
   }
 
-  async put(key: string, bytes: Uint8Array, contentType: string): Promise<void> {
+  async put(
+    key: string,
+    bytes: Uint8Array,
+    contentType: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     const { kind, sha256 } = parseKey(key);
     if (digest(bytes) !== sha256) throw new Error('Artwork bytes do not match key hash');
     if (!/^image\/[a-z0-9.+-]+$/.test(contentType)) throw new Error('Invalid artwork content type');
@@ -202,13 +209,15 @@ export class ArtworkStorage {
         CacheControl:
           kind === 'derivative' ? 'private, max-age=31536000, immutable' : 'private, no-store',
       }),
+      { abortSignal: signal },
     );
   }
 
-  async head(key: string) {
+  async head(key: string, signal?: AbortSignal) {
     const { kind, sha256 } = parseKey(key);
     const result = await this._client.send(
       new HeadObjectCommand({ Bucket: this._config.bucket, Key: key }),
+      { abortSignal: signal },
     );
     if (result.Metadata?.sha256 !== sha256 || result.Metadata?.kind !== kind) {
       throw new Error('Artwork object metadata mismatch');
@@ -222,15 +231,26 @@ export class ArtworkStorage {
     };
   }
 
-  async get(key: string): Promise<Buffer> {
+  async get(key: string, signal?: AbortSignal): Promise<Buffer> {
     const { sha256 } = parseKey(key);
     const result = await this._client.send(
       new GetObjectCommand({ Bucket: this._config.bucket, Key: key }),
+      { abortSignal: signal },
     );
     if (!result.Body) throw new Error('Missing artwork body');
-    const bytes = Buffer.from(await result.Body.transformToByteArray());
-    if (digest(bytes) !== sha256) throw new Error('Artwork object hash mismatch');
-    return bytes;
+    const body = result.Body;
+    const abort = () => {
+      if (body instanceof Readable) body.destroy(new Error('Artwork read aborted'));
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      if (signal?.aborted) abort();
+      const bytes = Buffer.from(await body.transformToByteArray());
+      if (digest(bytes) !== sha256) throw new Error('Artwork object hash mismatch');
+      return bytes;
+    } finally {
+      signal?.removeEventListener('abort', abort);
+    }
   }
 
   // Call only after the application has authorized access to this derivative.

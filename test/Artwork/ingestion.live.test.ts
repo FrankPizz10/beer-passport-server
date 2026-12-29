@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import sharp from 'sharp';
@@ -44,6 +45,272 @@ live('owned PostgreSQL and RustFS ingestion', () => {
   });
   afterAll(async () => {
     if (db) await db.$disconnect();
+  });
+
+  test('measures transaction and identity lock retention during delayed storage', async () => {
+    const f = await fixture('live-timing');
+    const durations: number[] = [];
+    const transaction = db.$transaction.bind(db) as unknown as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    const timedDb = new Proxy(db, {
+      get(target, property) {
+        if (property !== '$transaction') return Reflect.get(target, property);
+        return async (...args: unknown[]) => {
+          const start = performance.now();
+          try {
+            return await transaction(...args);
+          } finally {
+            durations.push(performance.now() - start);
+          }
+        };
+      },
+    });
+    let entered!: () => void;
+    const uploading = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    let delayed = false;
+    const slow: ArtworkObjectStore = {
+      put: async (key, bytes, type) => {
+        if (!delayed) {
+          delayed = true;
+          entered();
+          await new Promise(resolve => setTimeout(resolve, 600));
+        }
+        await store.put(key, bytes, type);
+      },
+      head: key => store.head(key),
+      get: key => store.get(key),
+    };
+    const result = new ArtworkIngestion(timedDb, slow, f.policy).ingest(
+      f.identity,
+      f.submissions,
+      'tester',
+    );
+    await uploading;
+    const probeStart = performance.now();
+    const [probe] = await db.$queryRaw<
+      { acquired: boolean }[]
+    >`SELECT pg_try_advisory_xact_lock(hashtextextended(${`artwork-ingest:${f.identity}`}, 0)) AS acquired`;
+    const probeMs = performance.now() - probeStart;
+    const lockStart = performance.now();
+    await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`artwork-ingest:${f.identity}`}, 0))::text`;
+    const lockWaitMs = performance.now() - lockStart;
+    await result;
+    console.log(
+      'INGEST_TIMING',
+      JSON.stringify({
+        transactionMs: durations.map(Math.round),
+        lockAvailableDuringUpload: probe.acquired,
+        probeMs: Math.round(probeMs),
+        lockWaitMs: Math.round(lockWaitMs),
+        storageDelayMs: 600,
+      }),
+    );
+    expect(probe.acquired).toBe(true);
+  });
+
+  test('bounds whole ingestions across independent identities', async () => {
+    const fixtures = await Promise.all(
+      ['live-bound-a', 'live-bound-b', 'live-bound-c'].map(id => fixture(id)),
+    );
+    const policy = {
+      ...fixtures[0].policy,
+      approved: new Map(fixtures.map(f => [f.identity, f.approved])),
+    };
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const bothUploading = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    let count = 0;
+    const slow: ArtworkObjectStore = {
+      put: async (key, bytes, type, signal) => {
+        if (++count === 2) entered();
+        await gate;
+        await store.put(key, bytes, type, signal);
+      },
+      head: (key, signal) => store.head(key, signal),
+      get: (key, signal) => store.get(key, signal),
+    };
+    const ingest = new ArtworkIngestion(db, slow, policy);
+    const first = ingest.ingest(fixtures[0].identity, fixtures[0].submissions, 'tester');
+    const second = ingest.ingest(fixtures[1].identity, fixtures[1].submissions, 'tester');
+    try {
+      await bothUploading;
+      await expect(
+        ingest.ingest(fixtures[2].identity, fixtures[2].submissions, 'tester'),
+      ).rejects.toThrow('ingestion busy');
+    } finally {
+      release();
+    }
+    expect(await Promise.all([first, second])).toHaveLength(2);
+  });
+
+  test('times out storage requests with one retry and allows a subsequent ingestion', async () => {
+    const f = await fixture('live-timeout');
+    let attempts = 0;
+    const stalled: ArtworkObjectStore = {
+      put: async (_key, _bytes, _type, signal) => {
+        attempts++;
+        await new Promise<void>((_, reject) =>
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        );
+      },
+      head: (key, signal) => store.head(key, signal),
+      get: (key, signal) => store.get(key, signal),
+    };
+    await expect(
+      new ArtworkIngestion(db, stalled, f.policy, 40).ingest(f.identity, f.submissions, 'tester'),
+    ).rejects.toThrow();
+    expect(attempts).toBe(2);
+    expect(
+      await db.artwork_versions.count({
+        where: { asset: { provenance_source_ref: { startsWith: f.identity + '|' } } },
+      }),
+    ).toBe(0);
+    const retry = await new ArtworkIngestion(db, store, f.policy).ingest(
+      f.identity,
+      f.submissions,
+      'tester',
+    );
+    expect(retry.reused).toBe(false);
+  });
+
+  test('retries a transient storage timeout within the same ingestion', async () => {
+    const f = await fixture('live-transient-timeout');
+    let attempts = 0;
+    const flaky: ArtworkObjectStore = {
+      put: async (key, bytes, type, signal) => {
+        if (++attempts === 1)
+          await new Promise<void>((_, reject) =>
+            signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+          );
+        await store.put(key, bytes, type, signal);
+      },
+      head: (key, signal) => store.head(key, signal),
+      get: (key, signal) => store.get(key, signal),
+    };
+    const result = await new ArtworkIngestion(db, flaky, f.policy, 40).ingest(
+      f.identity,
+      f.submissions,
+      'tester',
+    );
+    expect(result.reused).toBe(false);
+    expect(attempts).toBe(5);
+  });
+
+  test('reuses a committed draft after an ambiguous finalization response', async () => {
+    const f = await fixture('live-ambiguous');
+    const transaction = db.$transaction.bind(db) as unknown as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    let count = 0;
+    const ambiguousDb = new Proxy(db, {
+      get(target, property) {
+        if (property !== '$transaction') return Reflect.get(target, property);
+        return async (...args: unknown[]) => {
+          const result = await transaction(...args);
+          if (++count === 2) throw new Error('simulated lost commit response');
+          return result;
+        };
+      },
+    });
+    await expect(
+      new ArtworkIngestion(ambiguousDb, store, f.policy).ingest(
+        f.identity,
+        f.submissions,
+        'tester',
+      ),
+    ).rejects.toThrow('lost commit response');
+    const retry = await new ArtworkIngestion(db, store, f.policy).ingest(
+      f.identity,
+      f.submissions,
+      'tester',
+    );
+    expect(retry.reused).toBe(true);
+    const version = await db.artwork_versions.findUniqueOrThrow({ where: { id: retry.versionId } });
+    expect(version.status).toBe('draft');
+    expect(await store.get(version.master_storage_ref)).toEqual(f.bytes);
+    expect(await db.artwork_versions.count({ where: { asset_id: retry.assetId } })).toBe(1);
+  });
+
+  test('rechecks asset retirement after storage and preserves the previous version', async () => {
+    const first = await fixture('live-retire-upload');
+    const original = await new ArtworkIngestion(db, store, first.policy).ingest(
+      first.identity,
+      first.submissions,
+      'tester',
+    );
+    const next = await fixture('live-retire-upload', '#aa5533');
+    let entered!: () => void;
+    let release!: () => void;
+    const uploading = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const slow: ArtworkObjectStore = {
+      put: async (key, bytes, type, signal) => {
+        entered();
+        await gate;
+        await store.put(key, bytes, type, signal);
+      },
+      head: (key, signal) => store.head(key, signal),
+      get: (key, signal) => store.get(key, signal),
+    };
+    const result = new ArtworkIngestion(db, slow, next.policy).ingest(
+      next.identity,
+      next.submissions,
+      'tester',
+    );
+    await uploading;
+    try {
+      await db.artwork_assets.update({
+        where: { id: original.assetId },
+        data: { status: 'retired' },
+      });
+    } finally {
+      release();
+    }
+    await expect(result).rejects.toThrow('conflicts with approval');
+    expect(await db.artwork_versions.count({ where: { asset_id: original.assetId } })).toBe(1);
+    const version = await db.artwork_versions.findUniqueOrThrow({
+      where: { id: original.versionId },
+    });
+    expect(await store.get(version.master_storage_ref)).toEqual(first.bytes);
+  });
+
+  test('recovers after process termination between object writes and finalization', async () => {
+    const f = await fixture('live-process-interrupt');
+    const child = spawnSync(process.execPath, ['scripts/test-artwork-ingestion-interrupt.cjs'], {
+      cwd: process.cwd(),
+      env: process.env,
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+    expect(child.signal).toBe('SIGKILL');
+    const lastKey = child.stdout.trim();
+    expect(lastKey).toMatch(/^artwork\/assets\/\d+\/versions\/\d+\/derivatives\//);
+    const written = await store.get(lastKey);
+    expect(written.length).toBeGreaterThan(0);
+    expect(
+      await db.artwork_versions.count({
+        where: { asset: { provenance_source_ref: { startsWith: f.identity + '|' } } },
+      }),
+    ).toBe(0);
+    const retry = await new ArtworkIngestion(db, store, f.policy).ingest(
+      f.identity,
+      f.submissions,
+      'tester',
+    );
+    expect(retry.reused).toBe(false);
+    expect(await store.get(lastKey)).toEqual(written);
   });
 
   test('creates complete drafts, verifies bytes and serializes duplicate submissions', async () => {
@@ -205,6 +472,11 @@ live('owned PostgreSQL and RustFS ingestion', () => {
       await db.artwork_assets.count({
         where: { provenance_source_ref: { startsWith: `${f.identity}|` } },
       }),
+    ).toBe(1);
+    expect(
+      await db.artwork_versions.count({
+        where: { asset: { provenance_source_ref: { startsWith: `${f.identity}|` } } },
+      }),
     ).toBe(0);
     for (const key of written) expect((await store.get(key)).length).toBeGreaterThan(0);
     const retry = await new ArtworkIngestion(db, store, f.policy).ingest(
@@ -308,6 +580,11 @@ live('owned PostgreSQL and RustFS ingestion', () => {
       expect(
         await db.artwork_assets.count({
           where: { provenance_source_ref: { startsWith: `${f.identity}|` } },
+        }),
+      ).toBe(1);
+      expect(
+        await db.artwork_versions.count({
+          where: { asset: { provenance_source_ref: { startsWith: `${f.identity}|` } } },
         }),
       ).toBe(0);
       for (const k of written) expect((await store.get(k)).length).toBeGreaterThan(0);

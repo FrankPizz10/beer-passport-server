@@ -37,30 +37,56 @@ fitted derivatives and never stored. Original bytes are unchanged.
 
 ## Consistency and recovery
 
-A PostgreSQL transaction takes an identity advisory lock, then locks any
-existing asset before allocating a version number. Identical complete
-variant and derivative sets reuse a draft or approved version after checking
-its objects. Superseded and retired versions are never reused for ingestion.
-When no eligible match exists, ingestion creates a new draft. Existing versions
-and assignment pins are untouched. Concurrent callers serialize on the identity lock.
-Retired identities cannot receive new versions. No approval, publication or
-assignment is performed.
+A short PostgreSQL transaction takes the identity advisory lock and locks the
+asset. It creates the draft asset if necessary and allocates a version ID from
+the PostgreSQL sequence when no matching draft or approved version exists.
+The ID is reserved by the sequence without inserting a visible version.
+Storage writes and verification happen outside the transaction. A second
+transaction takes the same locks, checks asset eligibility and matching version
+metadata again, and inserts the complete draft. If another caller wins, the
+service verifies the winning version outside the transaction and rechecks its
+status and references under the lock before reuse. Superseded and retired
+versions are never reused for ingestion. Existing versions and assignment pins
+are untouched. Retired assets cannot receive new versions. No approval,
+publication or assignment is performed.
 
-The transaction writes objects under the D5a versioned, content-addressed
-keys, verifies head metadata and reads back bytes, then commits the complete
-draft and its variants and derivatives. Derivative metadata is stored in
+Derivative metadata is stored in
 PostgreSQL. Master hash, dimensions, alpha and reference are in PostgreSQL;
 verified master format and byte size are retained as object Content-Type and
 Content-Length. The schema has no separate master format/size columns.
 
-Storage and PostgreSQL do not share a transaction. A storage error, database
-error or timeout rolls back database changes; already written objects can
-remain unreferenced. A retry allocates a fresh version ID and safely repeats
-the operation. No automatic deletion is attempted, including after an
-ambiguous commit. A future reconciliation job must establish ownership and
-lock references before using the adapter's guarded deletion; it must preserve
-all referenced versions, including rollback history. The transaction timeout
-is 180 seconds; a timeout may leave orphan objects and callers can retry.
+Two complete ingestions may run per process. Additional callers receive a busy
+error and may retry. The operation checks a 120-second cancellation deadline
+between phases and storage requests. Native image pipelines have their own
+timeouts. Storage requests have an 8-second deadline and at most two attempts, and the SDK makes one
+attempt per request. Timeouts, HTTP 429 and server errors are retried once.
+Database transactions have a 5-second timeout, a 2-second lock timeout and a
+4-second statement timeout. Database failures are surfaced to the caller.
+Contention retries within an ingestion are limited to six transaction phases.
+Native image pipelines retain their existing limits and timeouts.
+
+Storage and PostgreSQL do not share a transaction. Failure or process exit
+before finalization can leave a draft asset without versions and unreferenced
+objects. Retry allocates a fresh ID. After an ambiguous commit, retry checks
+the committed version and verifies its objects before reuse. No deletion occurs
+on any failure path. A losing concurrent upload may also leave unreferenced
+objects.
+
+For read-only investigation, compare object inventory keys with all version,
+variant and derivative references, including retired history. Keys absent
+from that snapshot are only candidates for investigation. An upload can still
+be in flight or awaiting finalization. Online deletion needs durable ownership
+and fencing or a coordinated writer shutdown with reference locks and an
+ownership check. No automatic reconciliation or deletion is implemented.
+
+The delayed-storage integration test measures transaction time and advisory
+lock wait against a 600 ms delay. It also exercises concurrent submissions,
+timeouts, finalization failure, interruption and asset retirement.
+In one local run against the reviewed implementation, the transaction took
+824 ms and the competing lock acquisition waited 660 ms. With the new
+workflow the two transactions took 115 ms and 26 ms, and the competing lock
+acquisition waited 1 ms during the same delayed upload. These are harness
+measurements from one run, including client and database overhead.
 
 ## Verification and follow-up
 
