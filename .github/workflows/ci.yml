@@ -196,3 +196,7 @@ jobs:
       - run: npm ci
       - name: Verify isolated RustFS storage
         run: node scripts/test-artwork-storage.cjs
+      - name: Generate Prisma client for ingestion
+        run: npx prisma generate
+      - name: Verify isolated artwork ingestion
+        run: node scripts/test-artwork-ingestion.cjs

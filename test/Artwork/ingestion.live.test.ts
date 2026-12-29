@@ -1,0 +1,320 @@
+import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import sharp from 'sharp';
+import { ArtworkIngestion, ArtworkObjectStore, ApprovedArtwork } from '../../src/Artwork/ingestion';
+import { ArtworkStorage, artworkStorageConfig } from '../../src/Artwork/storage';
+import { publishAssignment } from '../../src/Artwork/assignments';
+import { digest, fixture } from './ingestionFixtures';
+
+const live = process.env.ARTWORK_INGEST_LIVE === '1' ? describe : describe.skip;
+jest.setTimeout(120000);
+let db: PrismaClient;
+let store: ArtworkStorage;
+live('owned PostgreSQL and RustFS ingestion', () => {
+  beforeAll(async () => {
+    const url = new URL(process.env.DATABASE_URL || 'invalid:');
+    const tag = process.env.ARTWORK_INGEST_RUN || '';
+    if (
+      !/^[a-f0-9]{16}$/.test(tag) ||
+      url.protocol !== 'postgresql:' ||
+      url.hostname !== '127.0.0.1' ||
+      !url.port ||
+      ['54329', '5432', '54339'].includes(url.port) ||
+      url.pathname !== `/artwork_ingest_${tag}` ||
+      url.username !== 'artwork_test' ||
+      url.search ||
+      url.hash
+    )
+      throw new Error('Isolated ingestion database required');
+    const config = artworkStorageConfig(process.env);
+    if (
+      config.mode !== 'local' ||
+      config.bucket !== 'beerpassport-artwork-local-test' ||
+      !/^http:\/\/127\.0\.0\.1:\d+$/.test(config.endpoint)
+    )
+      throw new Error('Isolated storage required');
+    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.toString() }) });
+    store = new ArtworkStorage(config);
+    await store.initializeLocalBucket('http://localhost:3001');
+  });
+  afterAll(async () => {
+    if (db) await db.$disconnect();
+  });
+
+  test('creates complete drafts, verifies bytes and serializes duplicate submissions', async () => {
+    const f = await fixture('live-scene');
+    const ingest = new ArtworkIngestion(db, store, f.policy);
+    const results = await Promise.all([
+      ingest.ingest(f.identity, f.submissions, 'tester'),
+      ingest.ingest(f.identity, f.submissions, 'tester'),
+    ]);
+    expect(results[0].versionId).toBe(results[1].versionId);
+    expect(results.filter(r => r.reused)).toHaveLength(1);
+    const version = await db.artwork_versions.findUniqueOrThrow({
+      where: { id: results[0].versionId },
+      include: { variants: { include: { derivatives: true } }, assignments: true },
+    });
+    expect(version.status).toBe('draft');
+    expect(version.assignments).toHaveLength(0);
+    expect(await store.get(version.master_storage_ref)).toEqual(f.bytes);
+    expect(version.master_sha256).toBe(digest(f.bytes));
+    expect(version.variants[0].derivatives.map(d => d.width).sort((a, b) => a - b)).toEqual([
+      16, 32, 48,
+    ]);
+    for (const d of version.variants[0].derivatives) {
+      const bytes = await store.get(d.storage_ref);
+      expect(digest(bytes)).toBe(d.sha256);
+      expect(bytes.length).toBe(d.byte_size);
+      expect(await sharp(bytes).metadata()).toMatchObject({
+        width: d.width,
+        height: d.height,
+        format: 'png',
+        hasAlpha: true,
+      });
+    }
+    // Explicitly create a published pin to exercise preservation on replacement.
+    await db.artwork_assets.update({
+      where: { id: results[0].assetId },
+      data: { status: 'approved' },
+    });
+    await db.artwork_versions.update({ where: { id: version.id }, data: { status: 'approved' } });
+    const pin = await db.artwork_assignments.create({
+      data: {
+        asset_id: results[0].assetId,
+        version_id: version.id,
+        role: 'scene',
+        global_slot: 'global.scene.default',
+        status: 'draft',
+      },
+    });
+    await publishAssignment(db, pin.id, 'tester');
+    const next = await fixture('live-scene', '#aa5533');
+    const replacement = await new ArtworkIngestion(db, store, next.policy).ingest(
+      next.identity,
+      next.submissions,
+      'tester',
+    );
+    expect(replacement.assetId).toBe(results[0].assetId);
+    expect(replacement.versionId).not.toBe(version.id);
+    expect(await db.artwork_assignments.findUniqueOrThrow({ where: { id: pin.id } })).toMatchObject(
+      { version_id: version.id, status: 'published' },
+    );
+    expect(await store.get(version.master_storage_ref)).toEqual(f.bytes);
+  });
+
+  test('rolls back database on storage failure and safely retries without deleting objects', async () => {
+    const f = await fixture('live-storage-failure');
+    const written: string[] = [];
+    const failing: ArtworkObjectStore = {
+      put: async (key, bytes, type) => {
+        if (written.length === 2) throw new Error('injected storage failure');
+        await store.put(key, bytes, type);
+        written.push(key);
+      },
+      head: key => store.head(key),
+      get: key => store.get(key),
+    };
+    await expect(
+      new ArtworkIngestion(db, failing, f.policy).ingest(f.identity, f.submissions, 'tester'),
+    ).rejects.toThrow('injected storage failure');
+    expect(
+      await db.artwork_assets.count({
+        where: { provenance_source_ref: { startsWith: `${f.identity}|` } },
+      }),
+    ).toBe(0);
+    for (const key of written) expect((await store.get(key)).length).toBeGreaterThan(0);
+    const retry = await new ArtworkIngestion(db, store, f.policy).ingest(
+      f.identity,
+      f.submissions,
+      'tester',
+    );
+    expect(retry.reused).toBe(false);
+    expect(
+      (await db.artwork_versions.findUniqueOrThrow({ where: { id: retry.versionId } })).status,
+    ).toBe('draft');
+  });
+
+  test('uses only the reviewed focal point for cover crops', async () => {
+    const f = await fixture('live-cover');
+    const red = await sharp({
+      create: { width: 32, height: 32, channels: 3, background: '#ff0000' },
+    })
+      .png()
+      .toBuffer();
+    const blue = await sharp({
+      create: { width: 32, height: 32, channels: 3, background: '#0000ff' },
+    })
+      .png()
+      .toBuffer();
+    const bytes = await sharp({
+      create: { width: 64, height: 32, channels: 3, background: '#000000' },
+    })
+      .composite([
+        { input: red, left: 0, top: 0 },
+        { input: blue, left: 32, top: 0 },
+      ])
+      .png()
+      .toBuffer();
+    const sha256 = digest(bytes);
+    f.approved.variants.day!.sha256 = sha256;
+    const entry = {
+      ...f.entry,
+      sha256,
+      asset_id: `sha256:${sha256}`,
+      byte_size: bytes.length,
+      height: 32,
+      alpha_channel: (await sharp(bytes).metadata()).hasAlpha === true,
+      transparent_pixels: false,
+    };
+    const policy = {
+      ...f.policy,
+      slots: new Map([
+        [
+          'home.hero',
+          {
+            role: 'scene' as const,
+            width: 8,
+            height: 8,
+            fit: 'cover' as const,
+            focal: { x: 1, y: 0.5 },
+          },
+        ],
+      ]),
+    };
+    const result = await new ArtworkIngestion(db, store, policy).ingest(
+      f.identity,
+      { day: { entry, bytes } },
+      'tester',
+    );
+    const version = await db.artwork_versions.findUniqueOrThrow({
+      where: { id: result.versionId },
+      include: { variants: { include: { derivatives: true } } },
+    });
+    for (const d of version.variants[0].derivatives) {
+      const pixels = await sharp(await store.get(d.storage_ref))
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+      expect([...pixels.subarray(0, 3)]).toEqual([0, 0, 255]);
+    }
+  });
+
+  test('rolls back on a real database error after storage writes and retries', async () => {
+    const f = await fixture('live-db-failure');
+    const written: string[] = [];
+    const tracking: ArtworkObjectStore = {
+      put: async (k, b, t) => {
+        await store.put(k, b, t);
+        written.push(k);
+      },
+      head: k => store.head(k),
+      get: k => store.get(k),
+    };
+    await db.$executeRawUnsafe(`CREATE FUNCTION ingest_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF EXISTS (SELECT 1 FROM artwork_variants v JOIN artwork_versions w ON w.id = v.version_id WHERE v.id = NEW.variant_id AND w.created_by_uid = 'fail-db') THEN
+        RAISE EXCEPTION 'injected ingestion database failure'; END IF; RETURN NEW; END $$`);
+    try {
+      await db.$executeRawUnsafe(
+        'CREATE TRIGGER ingest_test_fail BEFORE INSERT ON artwork_derivatives FOR EACH ROW EXECUTE FUNCTION ingest_test_fail()',
+      );
+      await expect(
+        new ArtworkIngestion(db, tracking, f.policy).ingest(f.identity, f.submissions, 'fail-db'),
+      ).rejects.toThrow();
+      expect(written.length).toBeGreaterThan(0);
+      expect(
+        await db.artwork_assets.count({
+          where: { provenance_source_ref: { startsWith: `${f.identity}|` } },
+        }),
+      ).toBe(0);
+      for (const k of written) expect((await store.get(k)).length).toBeGreaterThan(0);
+      expect(
+        (
+          await new ArtworkIngestion(db, store, f.policy).ingest(
+            f.identity,
+            f.submissions,
+            'tester',
+          )
+        ).reused,
+      ).toBe(false);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS ingest_test_fail ON artwork_derivatives');
+      await db.$executeRawUnsafe('DROP FUNCTION ingest_test_fail()');
+    }
+  });
+
+  test('fits curated avatars and returns local previews without storing them', async () => {
+    const f = await fixture('AV-01');
+    const square = await sharp({
+      create: { width: 800, height: 800, channels: 4, background: '#123456' },
+    })
+      .png()
+      .toBuffer();
+    const bytes = await sharp({
+      create: {
+        width: 1024,
+        height: 1024,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .composite([{ input: square, left: 112, top: 112 }])
+      .png()
+      .toBuffer();
+    const sha256 = digest(bytes);
+    const approved: ApprovedArtwork = {
+      ...f.approved,
+      role: 'avatar',
+      variants: {
+        day: { sha256, sourceId: 'synthetic-source', slot: 'avatar.circle' },
+        night: { sha256, sourceId: 'synthetic-source', slot: 'avatar.circle' },
+      },
+    };
+    const entry = {
+      ...f.entry,
+      sha256,
+      asset_id: `sha256:${sha256}`,
+      byte_size: bytes.length,
+      width: 1024,
+      height: 1024,
+      candidate_role: 'avatar',
+      proposed_slot: 'avatar.circle',
+    };
+    const policy = {
+      approved: new Map([['AV-01', approved]]),
+      slots: new Map([
+        [
+          'avatar.circle',
+          { role: 'avatar' as const, width: 64, height: 64, fit: 'contain' as const },
+        ],
+      ]),
+    };
+    const result = await new ArtworkIngestion(db, store, policy).ingest(
+      'AV-01',
+      { day: { entry, bytes }, night: { entry: { ...entry, variant_theme: 'night' }, bytes } },
+      'tester',
+    );
+    expect(await sharp(result.previews.day!).metadata()).toMatchObject({ width: 256, height: 256 });
+    const version = await db.artwork_versions.findUniqueOrThrow({
+      where: { id: result.versionId },
+      include: { variants: { include: { derivatives: true } } },
+    });
+    expect(await store.get(version.master_storage_ref)).toEqual(bytes);
+    expect(version.variants[0].derivatives.map(d => d.width).sort((a, b) => a - b)).toEqual([
+      64, 128, 192,
+    ]);
+    for (const d of version.variants[0].derivatives) {
+      const pixels = await sharp(await store.get(d.storage_ref))
+        .ensureAlpha()
+        .raw()
+        .toBuffer();
+      for (let y = 0; y < d.height; y++)
+        for (let x = 0; x < d.width; x++) {
+          if (pixels[(y * d.width + x) * 4 + 3]) {
+            const dx = Math.abs(x + 0.5 - d.width / 2) + 0.5;
+            const dy = Math.abs(y + 0.5 - d.height / 2) + 0.5;
+            expect(Math.hypot(dx, dy)).toBeLessThanOrEqual(d.width * 0.4);
+          }
+        }
+    }
+  });
+});

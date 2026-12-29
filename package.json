@@ -55,7 +55,8 @@
     "firebase-admin": "^11.10.1",
     "mysql2": "^3.6.2",
     "obscenity": "^0.2.1",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "@babel/core": "^7.23.9",
