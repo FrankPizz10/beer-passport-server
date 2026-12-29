@@ -79,6 +79,10 @@ assumption is in the schema. See the local compatibility review below.
 
 ## D4a local storage compatibility review
 
+The D5a implementation and live compatibility evidence are documented in
+[Local artwork storage](artwork-storage.md). The review below records the
+earlier design assessment.
+
 Version and variant masters and derivative references are intended as stable
 object keys. Hashes, dimensions, format and byte size are separate metadata.
 Select the bucket and endpoint per environment; do not persist signed URLs,
