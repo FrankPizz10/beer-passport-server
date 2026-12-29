@@ -1,0 +1,26 @@
+name: beerpassport-artwork-local
+
+services:
+  artwork-storage:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: ${ARTWORK_STORAGE_ACCESS_KEY:?Set a dedicated local access key}
+      RUSTFS_SECRET_KEY: ${ARTWORK_STORAGE_SECRET_KEY:?Set a dedicated local secret key}
+    ports:
+      - "127.0.0.1:${ARTWORK_STORAGE_PORT:-19000}:9000"
+    volumes:
+      - artwork-data:/data
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+volumes:
+  artwork-data:

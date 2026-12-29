@@ -1,9 +1,9 @@
 name: Beer-Passport-Server/CI
 on:
   push:
-    branches: [master, release/2.0]
+    branches: [master, release/2.0, staging/2.0]
   pull_request:
-    branches: [master, release/2.0]
+    branches: [master, release/2.0, staging/2.0]
   workflow_dispatch:
 
 permissions:
@@ -182,3 +182,17 @@ jobs:
       - run: npm run build
       - name: Tests
         run: npm test -- --runInBand
+
+  artwork-storage:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Verify isolated RustFS storage
+        run: node scripts/test-artwork-storage.cjs
