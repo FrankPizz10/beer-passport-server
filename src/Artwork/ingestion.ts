@@ -388,11 +388,18 @@ export class ArtworkIngestion {
     identity: string,
     submissions: Partial<Record<ArtworkVariant, ArtworkSubmission>>,
     actorUid: string,
+    policyId?: number,
   ) {
     if (activeIngestions >= 2) fail('ingestion busy');
     activeIngestions++;
     try {
-      return await this._ingest(identity, submissions, actorUid, AbortSignal.timeout(120000));
+      return await this._ingest(
+        identity,
+        submissions,
+        actorUid,
+        AbortSignal.timeout(120000),
+        policyId,
+      );
     } finally {
       activeIngestions--;
     }
@@ -403,6 +410,7 @@ export class ArtworkIngestion {
     submissions: Partial<Record<ArtworkVariant, ArtworkSubmission>>,
     actorUid: string,
     signal: AbortSignal,
+    policyId?: number,
   ) {
     if (
       !validText(identity, 100) ||
@@ -562,6 +570,7 @@ export class ArtworkIngestion {
           const versions = await tx.artwork_versions.findMany({
             where: {
               asset_id: asset.id,
+              ...(policyId === undefined ? {} : { policy_id: policyId }),
               master_sha256: prepared[0].sha256,
               status: { in: ['draft', 'approved'] },
             },
@@ -571,6 +580,7 @@ export class ArtworkIngestion {
           const matching = versions.find(v => {
             const primary = prepared[0];
             return (
+              (policyId === undefined || v.policy_id === policyId) &&
               v.master_sha256 === primary.sha256 &&
               v.width === primary.data.width &&
               v.height === primary.data.height &&
@@ -641,6 +651,7 @@ export class ArtworkIngestion {
             data: {
               id: candidate.versionId,
               asset_id: asset.id,
+              ...(policyId === undefined ? {} : { policy_id: policyId }),
               version_number: (latest?.version_number ?? 0) + 1,
               status: 'draft',
               master_sha256: first.sha256,

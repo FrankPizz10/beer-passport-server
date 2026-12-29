@@ -55,7 +55,7 @@ const isConflict = (error: unknown): boolean => {
   );
 };
 
-const runTransaction = async <T>(
+export const runTransaction = async <T>(
   prisma: PrismaClient,
   work: (tx: Tx) => Promise<T>,
 ): Promise<T> => {
@@ -82,7 +82,7 @@ const runTransaction = async <T>(
 // Lock rows in the contract order. Callers pass every asset, version,
 // and assignment id the transaction will touch; ids are de-duplicated
 // and sorted ascending within each class.
-const lockRows = async (
+export const lockRows = async (
   tx: Tx,
   assetIds: number[],
   versionIds: number[],
@@ -100,7 +100,7 @@ const lockRows = async (
   }
 };
 
-const bumpRevision = async (tx: Tx): Promise<bigint> => {
+export const bumpRevision = async (tx: Tx): Promise<bigint> => {
   const rows = await tx.$queryRaw<{ revision: bigint }[]>`
     UPDATE artwork_revision
     SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP
@@ -160,6 +160,8 @@ export const publishAssignment = async (
   prisma: PrismaClient,
   assignmentId: number,
   actorUid: string | null,
+  guard?: (tx: Tx) => Promise<void>,
+  expectedCurrent?: number | null,
 ): Promise<PublishResult> =>
   runTransaction(prisma, async tx => {
     const draft = await tx.artwork_assignments.findUnique({
@@ -190,6 +192,17 @@ export const publishAssignment = async (
       [draft.version_id, ...(current ? [current.version_id] : [])],
       [draft.id, ...(current ? [current.id] : [])],
     );
+    const fresh = await tx.artwork_assignments.findUnique({ where: { id: draft.id } });
+    if (
+      !fresh ||
+      fresh.status !== 'draft' ||
+      fresh.asset_id !== draft.asset_id ||
+      fresh.version_id !== draft.version_id ||
+      (expectedCurrent !== undefined && (current?.id ?? null) !== expectedCurrent)
+    ) {
+      throw new ArtworkConflictError('The assignment or expected publication changed.');
+    }
+    if (guard) await guard(tx);
     await assertAssignable(tx, draft.asset_id, draft.version_id);
 
     if (current) {
@@ -263,6 +276,8 @@ export const rollbackToAssignment = async (
   prisma: PrismaClient,
   assignmentId: number,
   actorUid: string | null,
+  guard?: (tx: Tx) => Promise<void>,
+  expectedCurrent?: number | null,
 ): Promise<PublishResult> =>
   runTransaction(prisma, async tx => {
     const target = await tx.artwork_assignments.findUnique({
@@ -296,6 +311,9 @@ export const rollbackToAssignment = async (
       [target.version_id, ...(current ? [current.version_id] : [])],
       [target.id, ...(current ? [current.id] : [])],
     );
+    if (expectedCurrent !== undefined && (current?.id ?? null) !== expectedCurrent)
+      throw new ArtworkConflictError('The expected publication changed.');
+    if (guard) await guard(tx);
     await assertAssignable(tx, target.asset_id, target.version_id);
 
     if (current) {
@@ -360,9 +378,31 @@ export const retireVersion = async (prisma: PrismaClient, versionId: number): Pr
     }
   });
 
-// Explicit un-retirement: retired -> approved, refused while the asset
-// is retired. This is the only path that makes retired art publishable
-// again, including for rollback.
+// Call while holding the asset lock. Restoration never displaces a current
+// approved version. A newer reviewed version also keeps this version historical
+// when that newer version has itself been retired.
+export const restoredVersionStatus = async (
+  tx: Tx,
+  version: { id: number; asset_id: number; version_number: number },
+): Promise<'approved' | 'superseded'> => {
+  const newerOrCurrent = await tx.artwork_versions.findFirst({
+    where: {
+      asset_id: version.asset_id,
+      id: { not: version.id },
+      OR: [
+        { status: 'approved' },
+        {
+          version_number: { gt: version.version_number },
+          OR: [{ status: 'superseded' }, { status: 'retired', reviewed_by_uid: { not: null } }],
+        },
+      ],
+    },
+    select: { id: true },
+  });
+  return newerOrCurrent ? 'superseded' : 'approved';
+};
+
+// Explicit un-retirement is refused while the asset is retired.
 export const unretireVersion = async (prisma: PrismaClient, versionId: number): Promise<void> =>
   runTransaction(prisma, async tx => {
     const version = await tx.artwork_versions.findUnique({
@@ -378,9 +418,10 @@ export const unretireVersion = async (prisma: PrismaClient, versionId: number): 
     if (!asset || asset.status === 'retired') {
       throw new ArtworkStateError('Cannot un-retire a version whose asset is retired.');
     }
+    const status = await restoredVersionStatus(tx, version);
     const updated = await tx.artwork_versions.updateMany({
       where: { id: version.id, status: 'retired' },
-      data: { status: 'approved' },
+      data: { status },
     });
     if (updated.count !== 1) {
       throw new ArtworkConflictError(`Version ${versionId} is ${version.status}, not retired.`);
