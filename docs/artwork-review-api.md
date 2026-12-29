@@ -74,10 +74,14 @@ the reviewed policy.
 Asset: draft → approved on first version approval; approved → retired;
 retired → approved only with a verified approved or superseded version.
 Version: draft → approved explicitly; older approved versions become superseded
-when a newer version is approved. Approved/superseded → retired; retired →
-approved requires verification and an approved asset. Retirement blocks new
-uses and preserves existing published pins. No ingest automatically approves
-or publishes.
+when a newer version is approved. Approved/superseded → retired. Restoring
+a retired version requires verification and an approved asset. If another
+version is currently approved, it remains current and the restored version
+becomes superseded. A newer superseded version or a newer retired version
+with a recorded reviewer also keeps the restored version superseded. Otherwise
+the restored version becomes approved. A superseded version remains eligible
+for explicit publication or rollback. Retirement blocks new uses and preserves
+existing published pins. No ingest automatically approves or publishes.
 
 Assignments use the database's typed target and role constraints. Target types
 are beer, style, category, brewery, collection, avatar and global; avatar IDs

@@ -212,6 +212,12 @@ live('review lifecycle against isolated PostgreSQL and RustFS', () => {
     await changeRetirement(db, undefined, 'version', first.versionId, false, 'owner');
     await expect(publishReviewed(db, store, a.id, true, b.id, 'owner')).rejects.toThrow();
     await changeRetirement(db, store, 'version', first.versionId, true, 'owner');
+    expect(
+      (await db.artwork_versions.findUniqueOrThrow({ where: { id: first.versionId } })).status,
+    ).toBe('superseded');
+    expect(
+      (await db.artwork_versions.findUniqueOrThrow({ where: { id: second.versionId } })).status,
+    ).toBe('approved');
     await publishReviewed(db, store, a.id, true, b.id, 'owner');
     await retireAssignment(db, a.id, 'owner');
     await expect(assignmentPreview(db, store, a.id, derivative.id)).rejects.toThrow();
@@ -220,6 +226,119 @@ live('review lifecycle against isolated PostgreSQL and RustFS', () => {
     const events = await db.artwork_assignment_events.findMany({ where: { assignment_id: a.id } });
     expect(events.map(e => e.event)).toEqual(
       expect.arrayContaining(['published', 'retired', 'rolled_back']),
+    );
+  });
+
+  test('restores historical and latest versions safely during concurrent lifecycle changes', async () => {
+    const fixtures = await Promise.all([
+      fixture('restore-race', '#112233'),
+      fixture('restore-race', '#334455'),
+      fixture('restore-race', '#556677'),
+      fixture('restore-race', '#778899'),
+    ]);
+    const docs = fixtures.map(f => ({
+      artwork: f.approved,
+      slots: Object.fromEntries(f.policy.slots),
+    }));
+    const bytes = Buffer.from(JSON.stringify(docs));
+    const file = join(dir, 'restore-reviewed.json');
+    await writeFile(file, bytes);
+    process.env.ARTWORK_REVIEWED_POLICIES_FILE = file;
+    process.env.ARTWORK_REVIEWED_POLICIES_SHA256 = digest(bytes);
+    const versions = [];
+    for (let i = 0; i < fixtures.length; i++) {
+      const policy = await registerPolicy(
+        db,
+        digest(Buffer.from(JSON.stringify(docs[i]))),
+        'owner',
+      );
+      const version = await ingestReviewed(db, store, policy.id, fixtures[i].submissions, 'owner');
+      versions.push(version);
+      if (i < 3) await approveVersion(db, store, version.versionId, 'owner');
+    }
+    const [first, second, third, fourth] = versions;
+    const pin = await db.artwork_assignments.create({
+      data: {
+        role: 'scene',
+        global_slot: 'home.hero',
+        asset_id: first.assetId,
+        version_id: first.versionId,
+      },
+    });
+    await publishReviewed(db, store, pin.id, false, null, 'owner');
+    for (const version of [first, second, third])
+      await changeRetirement(db, undefined, 'version', version.versionId, false, 'owner');
+
+    // A newer reviewed version is retired too. Restoring the oldest keeps it historical.
+    await changeRetirement(db, store, 'version', first.versionId, true, 'owner');
+    const status = async (id: number) =>
+      (await db.artwork_versions.findUniqueOrThrow({ where: { id } })).status;
+    expect(await status(first.versionId)).toBe('superseded');
+    await changeRetirement(db, undefined, 'version', first.versionId, false, 'owner');
+    const revision = (await db.artwork_revision.findUniqueOrThrow({ where: { id: 1 } })).revision;
+    const restores = await Promise.allSettled([
+      changeRetirement(db, store, 'version', second.versionId, true, 'owner'),
+      changeRetirement(db, store, 'version', third.versionId, true, 'owner'),
+    ]);
+    expect(restores.every(r => r.status === 'fulfilled')).toBe(true);
+    expect(await status(second.versionId)).toBe('superseded');
+    expect(await status(third.versionId)).toBe('approved');
+
+    const concurrent = await Promise.allSettled([
+      changeRetirement(db, store, 'version', first.versionId, true, 'owner'),
+      approveVersion(db, store, fourth.versionId, 'owner'),
+    ]);
+    expect(concurrent.every(r => r.status === 'fulfilled')).toBe(true);
+    expect(await status(first.versionId)).toBe('superseded');
+    expect(await status(third.versionId)).toBe('superseded');
+    expect(await status(fourth.versionId)).toBe('approved');
+    expect(
+      await db.artwork_versions.count({ where: { asset_id: first.assetId, status: 'approved' } }),
+    ).toBe(1);
+    expect((await db.artwork_revision.findUniqueOrThrow({ where: { id: 1 } })).revision).toBe(
+      revision + BigInt(4),
+    );
+    expect(
+      await db.artwork_lifecycle_events.count({
+        where: {
+          version_id: second.versionId,
+          action: 'version_restored',
+          from_status: 'retired',
+          to_status: 'superseded',
+        },
+      }),
+    ).toBe(1);
+    expect(
+      await db.artwork_lifecycle_events.count({
+        where: {
+          version_id: third.versionId,
+          action: 'version_restored',
+          from_status: 'retired',
+          to_status: 'approved',
+        },
+      }),
+    ).toBe(1);
+    expect(await db.artwork_assignments.findUniqueOrThrow({ where: { id: pin.id } })).toMatchObject(
+      {
+        version_id: first.versionId,
+        status: 'published',
+      },
+    );
+    const replacement = await db.artwork_assignments.create({
+      data: {
+        role: 'scene',
+        global_slot: 'home.hero',
+        asset_id: fourth.assetId,
+        version_id: fourth.versionId,
+      },
+    });
+    await publishReviewed(db, store, replacement.id, false, pin.id, 'owner');
+    await publishReviewed(db, store, pin.id, true, replacement.id, 'owner');
+    expect(await db.artwork_assignments.findUniqueOrThrow({ where: { id: pin.id } })).toMatchObject(
+      {
+        version_id: first.versionId,
+        status: 'published',
+      },
     );
   });
 });

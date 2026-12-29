@@ -378,9 +378,31 @@ export const retireVersion = async (prisma: PrismaClient, versionId: number): Pr
     }
   });
 
-// Explicit un-retirement: retired -> approved, refused while the asset
-// is retired. This is the only path that makes retired art publishable
-// again, including for rollback.
+// Call while holding the asset lock. Restoration never displaces a current
+// approved version. A newer reviewed version also keeps this version historical
+// when that newer version has itself been retired.
+export const restoredVersionStatus = async (
+  tx: Tx,
+  version: { id: number; asset_id: number; version_number: number },
+): Promise<'approved' | 'superseded'> => {
+  const newerOrCurrent = await tx.artwork_versions.findFirst({
+    where: {
+      asset_id: version.asset_id,
+      id: { not: version.id },
+      OR: [
+        { status: 'approved' },
+        {
+          version_number: { gt: version.version_number },
+          OR: [{ status: 'superseded' }, { status: 'retired', reviewed_by_uid: { not: null } }],
+        },
+      ],
+    },
+    select: { id: true },
+  });
+  return newerOrCurrent ? 'superseded' : 'approved';
+};
+
+// Explicit un-retirement is refused while the asset is retired.
 export const unretireVersion = async (prisma: PrismaClient, versionId: number): Promise<void> =>
   runTransaction(prisma, async tx => {
     const version = await tx.artwork_versions.findUnique({
@@ -396,9 +418,10 @@ export const unretireVersion = async (prisma: PrismaClient, versionId: number): 
     if (!asset || asset.status === 'retired') {
       throw new ArtworkStateError('Cannot un-retire a version whose asset is retired.');
     }
+    const status = await restoredVersionStatus(tx, version);
     const updated = await tx.artwork_versions.updateMany({
       where: { id: version.id, status: 'retired' },
-      data: { status: 'approved' },
+      data: { status },
     });
     if (updated.count !== 1) {
       throw new ArtworkConflictError(`Version ${versionId} is ${version.status}, not retired.`);

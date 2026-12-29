@@ -18,6 +18,7 @@ import {
   runTransaction,
   publishAssignment,
   rollbackToAssignment,
+  restoredVersionStatus,
 } from './assignments';
 
 type Tx = Prisma.TransactionClient;
@@ -493,7 +494,7 @@ export async function changeRetirement(
       (restore ? v.status !== 'retired' : !['approved', 'superseded'].includes(v.status))
     )
       return invalid('Version transition is not permitted.');
-    const status = restore ? 'approved' : 'retired';
+    const status = restore ? await restoredVersionStatus(tx, v) : 'retired';
     await tx.artwork_versions.update({ where: { id }, data: { status } });
     await event(
       tx,
