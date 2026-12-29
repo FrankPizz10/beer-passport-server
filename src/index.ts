@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { createContext } from '../context';
 import { decodeAPIKey, decodeUserToken } from './Middleware/authUsers';
 import adminRoutes from './Routes/admins';
+import { artworkRouter } from './Routes/artwork';
 import userRoutes from './Routes/users';
 import beerRoutes from './Routes/beers';
 import breweryRoutes from './Routes/breweries';
@@ -68,6 +69,12 @@ app.use(Sentry.Handlers.tracingHandler());
 // Keep request telemetry before parsers and routes so failed parses, auth
 // failures, and normal route responses all produce one access record.
 app.use(requestLogger);
+app.use(cors());
+// Authenticate before accepting the larger, bounded ingestion body.
+app.use(
+  '/admin/artwork',
+  artworkRouter(() => prismaCtx.prisma),
+);
 
 app.use(
   bodyParser.urlencoded({
@@ -76,7 +83,6 @@ app.use(
 );
 
 app.use(bodyParser.json());
-app.use(cors());
 
 // Keep an unauthenticated application and database readiness check available
 // to the deployment health probe. It returns no database details.

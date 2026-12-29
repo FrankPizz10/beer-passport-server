@@ -55,7 +55,7 @@ const isConflict = (error: unknown): boolean => {
   );
 };
 
-const runTransaction = async <T>(
+export const runTransaction = async <T>(
   prisma: PrismaClient,
   work: (tx: Tx) => Promise<T>,
 ): Promise<T> => {
@@ -82,7 +82,7 @@ const runTransaction = async <T>(
 // Lock rows in the contract order. Callers pass every asset, version,
 // and assignment id the transaction will touch; ids are de-duplicated
 // and sorted ascending within each class.
-const lockRows = async (
+export const lockRows = async (
   tx: Tx,
   assetIds: number[],
   versionIds: number[],
@@ -100,7 +100,7 @@ const lockRows = async (
   }
 };
 
-const bumpRevision = async (tx: Tx): Promise<bigint> => {
+export const bumpRevision = async (tx: Tx): Promise<bigint> => {
   const rows = await tx.$queryRaw<{ revision: bigint }[]>`
     UPDATE artwork_revision
     SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP
@@ -160,6 +160,8 @@ export const publishAssignment = async (
   prisma: PrismaClient,
   assignmentId: number,
   actorUid: string | null,
+  guard?: (tx: Tx) => Promise<void>,
+  expectedCurrent?: number | null,
 ): Promise<PublishResult> =>
   runTransaction(prisma, async tx => {
     const draft = await tx.artwork_assignments.findUnique({
@@ -190,6 +192,17 @@ export const publishAssignment = async (
       [draft.version_id, ...(current ? [current.version_id] : [])],
       [draft.id, ...(current ? [current.id] : [])],
     );
+    const fresh = await tx.artwork_assignments.findUnique({ where: { id: draft.id } });
+    if (
+      !fresh ||
+      fresh.status !== 'draft' ||
+      fresh.asset_id !== draft.asset_id ||
+      fresh.version_id !== draft.version_id ||
+      (expectedCurrent !== undefined && (current?.id ?? null) !== expectedCurrent)
+    ) {
+      throw new ArtworkConflictError('The assignment or expected publication changed.');
+    }
+    if (guard) await guard(tx);
     await assertAssignable(tx, draft.asset_id, draft.version_id);
 
     if (current) {
@@ -263,6 +276,8 @@ export const rollbackToAssignment = async (
   prisma: PrismaClient,
   assignmentId: number,
   actorUid: string | null,
+  guard?: (tx: Tx) => Promise<void>,
+  expectedCurrent?: number | null,
 ): Promise<PublishResult> =>
   runTransaction(prisma, async tx => {
     const target = await tx.artwork_assignments.findUnique({
@@ -296,6 +311,9 @@ export const rollbackToAssignment = async (
       [target.version_id, ...(current ? [current.version_id] : [])],
       [target.id, ...(current ? [current.id] : [])],
     );
+    if (expectedCurrent !== undefined && (current?.id ?? null) !== expectedCurrent)
+      throw new ArtworkConflictError('The expected publication changed.');
+    if (guard) await guard(tx);
     await assertAssignable(tx, target.asset_id, target.version_id);
 
     if (current) {
