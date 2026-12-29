@@ -409,4 +409,112 @@ describeLive('artwork foundation (live)', () => {
     });
     expect(imageAfter!.status).toBe('approved');
   });
+
+  test('curated avatars use typed published pins and nullable profile selections', async () => {
+    const catalog = await prisma.avatar_catalog.findMany({ orderBy: { id: 'asc' } });
+    expect(catalog.map(row => row.id)).toEqual(
+      Array.from({ length: 13 }, (_, i) => `AV-${String(i + 1).padStart(2, '0')}`),
+    );
+    const unused = await prisma.avatar_catalog.findFirst({
+      where: { assignments: { none: { status: 'published' } } },
+      orderBy: { id: 'asc' },
+    });
+    if (!unused) throw new Error('No unused synthetic avatar slot available');
+    const avatarId = unused.id;
+    const user = await prisma.users.create({
+      data: {
+        uid: `avatar-${RUN_TAG}`,
+        email: `avatar-${RUN_TAG}@example.invalid`,
+        user_name: `avatar_${RUN_TAG}`,
+        age: 30,
+        private: true,
+      },
+    });
+    expect(user.avatar_id).toBeNull();
+    await expect(
+      prisma.users.update({ where: { id: user.id }, data: { avatar_id: avatarId } }),
+    ).rejects.toThrow();
+    await expect(
+      prisma.users.update({ where: { id: user.id }, data: { avatar_id: 'AV-99' } }),
+    ).rejects.toThrow();
+    const icon = await mkAsset('icon');
+    await expect(
+      prisma.artwork_assignments.create({
+        data: {
+          role: 'icon',
+          avatar_id: avatarId,
+          asset_id: icon.asset.id,
+          version_id: icon.version.id,
+        },
+      }),
+    ).rejects.toThrow();
+    const first = await mkAsset('avatar');
+    const second = await mkAsset('avatar');
+    await expect(
+      prisma.artwork_assignments.create({
+        data: {
+          role: 'avatar',
+          beer_id: beerId,
+          asset_id: first.asset.id,
+          version_id: first.version.id,
+        },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      prisma.artwork_assignments.create({
+        data: {
+          role: 'avatar',
+          avatar_id: 'AV-99',
+          asset_id: first.asset.id,
+          version_id: first.version.id,
+        },
+      }),
+    ).rejects.toThrow();
+    const draft = (item: typeof first) =>
+      prisma.artwork_assignments.create({
+        data: {
+          role: 'avatar',
+          avatar_id: avatarId,
+          asset_id: item.asset.id,
+          version_id: item.version.id,
+        },
+      });
+    const a = await draft(first);
+    const b = await draft(second);
+    await expect(
+      prisma.users.update({ where: { id: user.id }, data: { avatar_id: avatarId } }),
+    ).rejects.toThrow();
+    await publishAssignment(prisma, a.id, 'test');
+    await expect(
+      prisma.artwork_assignments.update({ where: { id: b.id }, data: { status: 'published' } }),
+    ).rejects.toThrow();
+    const selected = await prisma.users.update({
+      where: { id: user.id },
+      data: { avatar_id: avatarId },
+    });
+    expect(selected).toMatchObject({ avatar_id: avatarId, private: true, uid: user.uid });
+    await publishAssignment(prisma, b.id, 'test');
+    expect(await prisma.artwork_versions.findUnique({ where: { id: first.version.id } })).toEqual(
+      first.version,
+    );
+    expect((await prisma.artwork_assignments.findUnique({ where: { id: a.id } }))?.status).toBe(
+      'retired',
+    );
+    await retireVersion(prisma, second.version.id);
+    // Retiring a version preserves the published pin and existing profile.
+    expect((await prisma.users.findUnique({ where: { id: user.id } }))?.avatar_id).toBe(avatarId);
+    await expect(rollbackToAssignment(prisma, b.id, 'test')).rejects.toBeInstanceOf(
+      ArtworkConflictError,
+    );
+    await retireAssignment(prisma, b.id, 'test');
+    // A withdrawn pin does not erase the selection or block unrelated edits.
+    await prisma.users.update({ where: { id: user.id }, data: { private: false } });
+    await prisma.users.update({ where: { id: user.id }, data: { avatar_id: null } });
+    await expect(
+      prisma.users.update({ where: { id: user.id }, data: { avatar_id: avatarId } }),
+    ).rejects.toThrow();
+    await rollbackToAssignment(prisma, a.id, 'test');
+    await prisma.users.update({ where: { id: user.id }, data: { avatar_id: avatarId } });
+    await retireAssignment(prisma, a.id, 'test');
+  });
 });

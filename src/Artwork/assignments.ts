@@ -180,6 +180,7 @@ export const publishAssignment = async (
         category_id: draft.category_id,
         brewery_id: draft.brewery_id,
         collection_id: draft.collection_id,
+        avatar_id: draft.avatar_id,
         global_slot: draft.global_slot,
       },
     });
@@ -285,6 +286,7 @@ export const rollbackToAssignment = async (
         category_id: target.category_id,
         brewery_id: target.brewery_id,
         collection_id: target.collection_id,
+        avatar_id: target.avatar_id,
         global_slot: target.global_slot,
       },
     });
