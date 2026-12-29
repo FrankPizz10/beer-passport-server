@@ -176,3 +176,7 @@ previews (Batch 5), candidate-stage override conversion at import
 (Batch 6; no supporting primitive was needed in the schema), asset
 ingestion and publication pipeline (Batch 4), Figma slot finalization,
 and all AWS provisioning.
+
+## D5.2 ingestion
+
+See [Artwork ingestion](artwork-ingestion.md) for draft creation, verification and recovery. No assignments or publication are performed.
