@@ -3,7 +3,12 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import sharp from 'sharp';
 import { ArtworkIngestion, ArtworkObjectStore, ApprovedArtwork } from '../../src/Artwork/ingestion';
 import { ArtworkStorage, artworkStorageConfig } from '../../src/Artwork/storage';
-import { publishAssignment } from '../../src/Artwork/assignments';
+import {
+  publishAssignment,
+  retireAssignment,
+  retireVersion,
+  rollbackToAssignment,
+} from '../../src/Artwork/assignments';
 import { digest, fixture } from './ingestionFixtures';
 
 const live = process.env.ARTWORK_INGEST_LIVE === '1' ? describe : describe.skip;
@@ -100,6 +105,85 @@ live('owned PostgreSQL and RustFS ingestion', () => {
       { version_id: version.id, status: 'published' },
     );
     expect(await store.get(version.master_storage_ref)).toEqual(f.bytes);
+  });
+
+  test('creates a new draft after retirement without changing history or pinned objects', async () => {
+    const f = await fixture('live-retirement');
+    const ingest = new ArtworkIngestion(db, store, f.policy);
+    const first = await ingest.ingest(f.identity, f.submissions, 'tester');
+    await db.artwork_assets.update({ where: { id: first.assetId }, data: { status: 'approved' } });
+    await db.artwork_versions.update({
+      where: { id: first.versionId },
+      data: { status: 'approved' },
+    });
+    expect(await ingest.ingest(f.identity, f.submissions, 'tester')).toMatchObject({
+      versionId: first.versionId,
+      reused: true,
+    });
+    const pin = await db.artwork_assignments.create({
+      data: {
+        asset_id: first.assetId,
+        version_id: first.versionId,
+        role: 'scene',
+        global_slot: 'home.hero',
+        status: 'draft',
+      },
+    });
+    await publishAssignment(db, pin.id, 'tester');
+    await retireVersion(db, first.versionId);
+    const retired = await db.artwork_versions.findUniqueOrThrow({
+      where: { id: first.versionId },
+      include: { variants: { include: { derivatives: true } } },
+    });
+    expect(retired.status).toBe('retired');
+
+    const [next, duplicate] = await Promise.all([
+      ingest.ingest(f.identity, f.submissions, 'tester'),
+      ingest.ingest(f.identity, f.submissions, 'tester'),
+    ]);
+    expect(next.versionId).toBe(duplicate.versionId);
+    expect(next.versionId).not.toBe(first.versionId);
+    expect([next.reused, duplicate.reused].sort()).toEqual([false, true]);
+    const draft = await db.artwork_versions.findUniqueOrThrow({ where: { id: next.versionId } });
+    expect(draft).toMatchObject({ asset_id: first.assetId, status: 'draft', version_number: 2 });
+    expect(draft.master_storage_ref).not.toBe(retired.master_storage_ref);
+    expect(await db.artwork_assignments.findUniqueOrThrow({ where: { id: pin.id } })).toMatchObject(
+      {
+        version_id: first.versionId,
+        status: 'published',
+      },
+    );
+    expect(await store.get(retired.master_storage_ref)).toEqual(f.bytes);
+    for (const derivative of retired.variants[0].derivatives) {
+      expect(digest(await store.get(derivative.storage_ref))).toBe(derivative.sha256);
+    }
+    await retireAssignment(db, pin.id, 'tester');
+    await expect(rollbackToAssignment(db, pin.id, 'tester')).rejects.toThrow();
+
+    // Superseded versions remain available for explicit rollback, never for ingestion reuse.
+    await db.artwork_versions.update({ where: { id: draft.id }, data: { status: 'superseded' } });
+    const replacement = await ingest.ingest(f.identity, f.submissions, 'tester');
+    expect(replacement).toMatchObject({ assetId: first.assetId, reused: false });
+    expect(replacement.versionId).not.toBe(draft.id);
+    expect(
+      await db.artwork_versions.findUniqueOrThrow({ where: { id: replacement.versionId } }),
+    ).toMatchObject({
+      status: 'draft',
+      version_number: 3,
+    });
+    expect(
+      await db.artwork_versions.findUniqueOrThrow({ where: { id: first.versionId } }),
+    ).toMatchObject({ status: 'retired' });
+    expect(await db.artwork_assignments.findUniqueOrThrow({ where: { id: pin.id } })).toMatchObject(
+      {
+        version_id: first.versionId,
+        status: 'retired',
+      },
+    );
+    await db.artwork_assets.update({ where: { id: first.assetId }, data: { status: 'retired' } });
+    await expect(ingest.ingest(f.identity, f.submissions, 'tester')).rejects.toThrow(
+      'conflicts with approval',
+    );
   });
 
   test('rolls back database on storage failure and safely retries without deleting objects', async () => {

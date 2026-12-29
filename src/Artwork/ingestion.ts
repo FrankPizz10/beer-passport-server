@@ -476,6 +476,10 @@ export class ArtworkIngestion {
         });
         // Match the complete set, including derivative bytes and slot sizes.
         for (const v of versions) {
+          // Drafts can be reviewed and approved versions remain usable. Superseded
+          // versions are reserved for explicit rollback, and retired versions
+          // require explicit un-retirement. Neither is an active ingest result.
+          if (v.status !== 'draft' && v.status !== 'approved') continue;
           const same =
             v.variants.length === prepared.length &&
             prepared.every(p => {

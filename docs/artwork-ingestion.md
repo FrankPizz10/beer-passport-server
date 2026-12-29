@@ -39,9 +39,10 @@ fitted derivatives and never stored. Original bytes are unchanged.
 
 A PostgreSQL transaction takes an identity advisory lock, then locks any
 existing asset before allocating a version number. Identical complete
-variant and derivative sets reuse the existing version after checking its
-objects. A changed set creates a new draft; existing versions and assignment
-pins are untouched. Concurrent callers serialize on the identity lock.
+variant and derivative sets reuse a draft or approved version after checking
+its objects. Superseded and retired versions are never reused for ingestion.
+When no eligible match exists, ingestion creates a new draft. Existing versions
+and assignment pins are untouched. Concurrent callers serialize on the identity lock.
 Retired identities cannot receive new versions. No approval, publication or
 assignment is performed.
 
