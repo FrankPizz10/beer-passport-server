@@ -42,8 +42,8 @@ type Tx = Prisma.TransactionClient;
 
 const isConflict = (error: unknown): boolean => {
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    // P2002 unique violation: partial-index arbitration lost the race.
-    return error.code === 'P2002';
+    // Unique arbitration or a transaction write conflict/deadlock.
+    if (error.code === 'P2002' || error.code === 'P2034') return true;
   }
   const message = error instanceof Error ? error.message : String(error);
   // 23505 unique_violation, 40P01 deadlock_detected (raw SQL paths).

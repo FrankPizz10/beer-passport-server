@@ -61,24 +61,65 @@ under lock, audit events and revision increment in the same
 transaction, unique/deadlock aborts surfaced as conflicts with no
 automatic retry.
 
-Storage references (`master_storage_ref`, `storage_ref`) are
-provider-neutral opaque keys. No bucket, CDN, delivery URL, Lambda, or
-processing assumption is in the schema. The later ingestion/delivery
-batch must inspect existing AWS resources and estimate storage,
-request, processing, and transfer costs against the approximate
-$0-15/month target before provisioning anything.
+Storage references (`master_storage_ref`, `storage_ref`) are intended as
+provider-neutral object keys. No bucket, CDN, delivery URL, or processing
+assumption is in the schema. See the local compatibility review below.
 
 ## Deployment order
 
-1. Merge this server PR; the canonical migration applies through the
-   existing coordinated release path. The migration is additive and
-   safe to apply before any code reads the new tables.
+1. Review this server PR into the authorized integration branch. The
+   additive migration does not change existing records. Production migration
+   and deployment require separate approval.
 2. Merge the coordinated admin mirror PR (admin
    `server/prisma/schema.prisma` read copy) so the drift check passes
    against the new canonical schema. Admin behavior does not change.
 3. Later batches add ingestion, admin previews, and API fields in
    that order. Production database role grants for artwork writers
    are a separate reviewed step; this batch widens no roles.
+
+## D4a local storage compatibility review
+
+Version and variant masters and derivative references are intended as stable
+object keys. Hashes, dimensions, format and byte size are separate metadata.
+Select the bucket and endpoint per environment; do not persist signed URLs,
+hostnames or bucket names in these fields. Empty defaults permit metadata-only
+drafts; D5 must validate nonempty keys and verified objects before publication.
+Legacy beverage image URLs use a separate contract and remain unchanged.
+
+The server has the AWS Secrets Manager SDK, but no S3 client or presigner yet.
+D5 can use the AWS SDK for JavaScript v3 with an explicit local endpoint,
+region, bucket, credentials and `forcePathStyle: true`. Reject missing or
+nonlocal configuration in local mode rather than allowing SDK defaults to
+reach AWS. Production continues to use AWS S3 under separate activation approval.
+
+RustFS documents SigV4, path addressing, object put/get/head/copy/delete,
+metadata, checksums and presigned GET/PUT. Publication, retirement and rollback
+currently change database assignments and audit history only; they do not call
+S3 or require bucket versioning. Application versions and immutable keys
+preserve rollback pins independently of bucket version IDs. No current operation
+requires ACLs, access points, object lock, lifecycle rules or vendor admin APIs.
+RustFS documents differences in these and other advanced features; validate the
+pinned release rather than assuming full AWS parity.
+
+For D5, use a single-node Compose service with a named volume and a pinned
+ARM64-compatible image, local credentials and a local bucket. Integrate with
+the existing `bp` ownership checks before starting or stopping it. Use the
+Docker service address for server traffic and a client-reachable address for
+signed URLs. Sign with the exact scheme, host, port and path the client will
+use; rewriting a signed internal hostname invalidates the signature. Browser
+admin requests need an explicit origin allowlist and preflight testing. Mobile
+devices need a reachable host address; test simulator and device image loads
+and local HTTP transport policy. Keep masters private and expose only authorized
+derivatives. Test put/get/head, metadata and hash checks, duplicate immutable
+writes, presigned retrieval, CORS, and publication/retirement/rollback against
+the actual pinned service. No RustFS service is installed in D4a.
+
+Sources: [RustFS S3](https://docs.rustfs.com/en/administration/protocols/s3),
+[SDK guidance](https://docs.rustfs.com/en/developer/sdk),
+[TypeScript guide](https://docs.rustfs.com/en/developer/sdk/typescript),
+[CORS](https://docs.rustfs.com/en/administration/cors), and
+[RustFS repository](https://github.com/rustfs/rustfs). Compatibility here is
+based on documentation; runtime compatibility remains a D5 verification gate.
 
 ## Rollback
 

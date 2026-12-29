@@ -160,7 +160,7 @@ CREATE TABLE "artwork_assignments" (
     -- stamp slot is the only global target valid for collection_stamp;
     -- brewery targets take scene only and stay out of the beer chain.
     CONSTRAINT "artwork_assignments_target_role_check"
-        CHECK (
+        CHECK (COALESCE((
             ("beer_id" IS NOT NULL
                 AND "role" IN ('scene', 'glassware'))
             OR ("style_id" IS NOT NULL
@@ -182,7 +182,7 @@ CREATE TABLE "artwork_assignments" (
             OR ("global_slot" IN ('app.splash', 'screen.empty_state',
                                   'screen.recovery')
                 AND "role" = 'screen_art')
-        )
+        ), false))
 );
 
 CREATE INDEX "artwork_assignments_beer_idx"

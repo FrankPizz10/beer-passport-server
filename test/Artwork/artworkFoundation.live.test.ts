@@ -16,6 +16,7 @@
  * All fixtures are synthetic.
  */
 import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import {
   ArtworkConflictError,
   ArtworkStateError,
@@ -33,7 +34,40 @@ const HASH = 'a'.repeat(64);
 
 jest.setTimeout(120000);
 
-const prisma = new PrismaClient();
+let prisma: PrismaClient;
+
+// Require the exact disposable database described in the foundation runbook.
+// Never infer a connection from a shared development or production environment.
+export const artworkTestDatabaseUrl = (value: string | undefined): string => {
+  if (!value) throw new Error('An explicit disposable artwork DATABASE_URL is required.');
+  const url = new URL(value);
+  if (
+    url.protocol !== 'postgresql:' ||
+    url.hostname !== '127.0.0.1' ||
+    url.port !== '54339' ||
+    url.pathname !== '/beerpassport_artwork_test' ||
+    url.username !== 'artwork_test' ||
+    (url.search !== '' && url.search !== '?schema=public') ||
+    url.hash !== ''
+  ) {
+    throw new Error('Refusing to run outside the isolated artwork test database.');
+  }
+  return value;
+};
+
+test('live database guard accepts only the isolated artwork endpoint', () => {
+  const base = 'postgresql://artwork_test@127.0.0.1:54339/beerpassport_artwork_test';
+  expect(artworkTestDatabaseUrl(base)).toBe(base);
+  for (const value of [
+    undefined,
+    base.replace('127.0.0.1', 'example.invalid'),
+    base.replace('54339', '54329'),
+    base.replace('beerpassport_artwork_test', 'beerpassport'),
+    `${base}?host=example.invalid`,
+  ]) {
+    expect(() => artworkTestDatabaseUrl(value)).toThrow();
+  }
+});
 
 const mkAsset = async (role: string, status = 'approved') => {
   const asset = await prisma.artwork_assets.create({
@@ -64,9 +98,8 @@ describeLive('artwork foundation (live)', () => {
   let collectionId: number;
 
   beforeAll(async () => {
-    if ((process.env.DATABASE_URL || '').includes(':54329')) {
-      throw new Error('Refusing to run against the local simulator database port.');
-    }
+    const connectionString = artworkTestDatabaseUrl(process.env.DATABASE_URL);
+    prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
     const category = await prisma.categories.create({
       data: { cat_name: `Synthetic Cat ${RUN_TAG}` },
     });
@@ -97,7 +130,7 @@ describeLive('artwork foundation (live)', () => {
   });
 
   afterAll(async () => {
-    await prisma.$disconnect();
+    await prisma?.$disconnect();
   });
 
   test('invalid target/role combinations are rejected by the database', async () => {
@@ -120,6 +153,17 @@ describeLive('artwork foundation (live)', () => {
           role: 'scene',
           beer_id: beerId,
           style_id: styleId,
+          asset_id: scene.asset.id,
+          version_id: scene.version.id,
+        },
+      }),
+    ).rejects.toThrow();
+    // An unknown global slot must not pass a CHECK through SQL NULL logic.
+    await expect(
+      prisma.artwork_assignments.create({
+        data: {
+          role: 'scene',
+          global_slot: 'unknown.slot',
           asset_id: scene.asset.id,
           version_id: scene.version.id,
         },
@@ -272,9 +316,13 @@ describeLive('artwork foundation (live)', () => {
     await publishAssignment(prisma, draftA.id, 'test');
     await publishAssignment(prisma, draftB.id, 'test');
     await retireVersion(prisma, first.version.id);
+    const revisionBefore = await prisma.artwork_revision.findUnique({ where: { id: 1 } });
+    const eventsBefore = await prisma.artwork_assignment_events.count();
     await expect(rollbackToAssignment(prisma, draftA.id, 'test')).rejects.toBeInstanceOf(
       ArtworkStateError,
     );
+    expect(await prisma.artwork_revision.findUnique({ where: { id: 1 } })).toEqual(revisionBefore);
+    expect(await prisma.artwork_assignment_events.count()).toBe(eventsBefore);
     await unretireVersion(prisma, first.version.id);
     const result = await rollbackToAssignment(prisma, draftA.id, 'test');
     expect(result.assignmentId).toBe(draftA.id);
