@@ -55,7 +55,7 @@ export type BeerCore = {
 
 // The beverage summary shape shared by search results and the browse
 // endpoint's newest_additions shelf.
-export const beverageSummary = (beer: BeerCore, image: ImageFields) => ({
+export const beverageSummary = (beer: BeerCore, image: ImageFields, artwork?: unknown) => ({
   id: beer.id,
   name: beer.name,
   brewery: breweryRef(beer.brewery),
@@ -64,4 +64,5 @@ export const beverageSummary = (beer: BeerCore, image: ImageFields) => ({
   abv: unknownNumber(beer.abv),
   image_url: image.image_url,
   image_kind: image.image_kind,
+  ...(artwork ? { artwork } : {}),
 });

@@ -2,13 +2,16 @@ import express, { Express, Request, Response } from 'express';
 import { getCollections } from '../DBclient/gettableinfo';
 import { getBeersByCollectionId, getCollectionById } from '../DBclient/beerclient';
 import { prismaCtx } from '..';
+import { artworkTheme, collectionArtwork } from '../Artwork/catalog';
 
 const collectionRoutes: Express = express();
 
 // Get all collections
 collectionRoutes.get('/api/collections', async (req: Request, res: Response) => {
   const collections = await getCollections();
-  return res.send(collections);
+  return res.send(
+    await collectionArtwork(prismaCtx.prisma, collections, artworkTheme(req.query.theme)),
+  );
 });
 
 // Get collection by id
@@ -19,7 +22,12 @@ collectionRoutes.get('/api/collections/:id', async (req: Request, res: Response)
       res.statusCode = 404;
       return res.json({ Error: 'Collection not found' });
     }
-    return res.send(collection);
+    const [result] = await collectionArtwork(
+      prismaCtx.prisma,
+      [collection],
+      artworkTheme(req.query.theme),
+    );
+    return res.send(result);
   } catch (err) {
     res.statusCode = 500;
     return res.json({ Error: 'Something went wrong' });
@@ -38,7 +46,12 @@ collectionRoutes.get('/api/collections/name/:name', async (req: Request, res: Re
       res.statusCode = 404;
       return res.json({ Error: 'Collection not found' });
     }
-    return res.send(collection);
+    const [result] = await collectionArtwork(
+      prismaCtx.prisma,
+      [collection],
+      artworkTheme(req.query.theme),
+    );
+    return res.send(result);
   } catch (err) {
     res.statusCode = 500;
     return res.json({ Error: 'Something went wrong' });

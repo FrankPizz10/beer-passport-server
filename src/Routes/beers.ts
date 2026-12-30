@@ -7,6 +7,7 @@ import {
 } from '../DBclient/beerclient';
 import { getCategories } from '../DBclient/gettableinfo';
 import { prismaCtx } from '..';
+import { artworkTheme, catalogArtwork } from '../Artwork/catalog';
 
 const beerRoutes: Express = express();
 
@@ -126,7 +127,19 @@ beerRoutes.get('/api/beers/:id', async (req, res) => {
       res.statusCode = 404;
       return res.json({ Error: 'Beer not found' });
     }
-    return res.send(beer);
+    const artwork = await catalogArtwork(
+      prismaCtx.prisma,
+      [
+        {
+          type: 'beer',
+          id: beer.id,
+          styleId: beer.style_id,
+          categoryId: beer.cat_id,
+        },
+      ],
+      artworkTheme(req.query.theme),
+    );
+    return res.send({ ...beer, ...(artwork ? { artwork: artwork[0] } : {}) });
   } catch (err) {
     res.statusCode = 500;
     return res.json({ Error: 'Something went wrong' });
@@ -146,7 +159,19 @@ beerRoutes.get('/api/beers/name/:name', async (req: Request, res: Response) => {
       res.statusCode = 404;
       return res.json({ Error: 'Beer not found' });
     }
-    return res.send(beer);
+    const artwork = await catalogArtwork(
+      prismaCtx.prisma,
+      [
+        {
+          type: 'beer',
+          id: beer.id,
+          styleId: beer.style_id,
+          categoryId: beer.cat_id,
+        },
+      ],
+      artworkTheme(req.query.theme),
+    );
+    return res.send({ ...beer, ...(artwork ? { artwork: artwork[0] } : {}) });
   } catch (err) {
     res.statusCode = 500;
     return res.json({ Error: 'Something went wrong' });

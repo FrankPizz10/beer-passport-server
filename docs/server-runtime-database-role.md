@@ -57,7 +57,10 @@ login. The CI password is disposable and is not a production credential.
 
 The API reads and mutates users, user beer activity, badges, collections,
 collection membership, friendships, follow requests, and notifications. It
-reads beverage image metadata and validates/creates API keys. API-key protected
+reads beverage image metadata and published artwork resolution metadata and
+validates/creates API keys. Artwork resolution has read-only access to the
+catalog IDs, assignments, versions, variants, derivatives and revision.
+The runtime cannot modify artwork or read lifecycle history and policies. API-key protected
 admin routes also perform CRUD on beers, breweries, categories, and styles.
 Insert-capable tables receive access only to their own serial sequence.
 `NotificationType` receives `USAGE` for notification reads/writes. Health

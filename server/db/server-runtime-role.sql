@@ -38,6 +38,13 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public.beers, public.breweries, public.categories, public.styles
 TO beerpassport_server_runtime;
 
+-- Published artwork resolution reads metadata only. No artwork writes,
+-- lifecycle history or reviewed policies.
+GRANT SELECT ON TABLE
+  public.avatar_catalog, public.artwork_assignments, public.artwork_versions,
+  public.artwork_variants, public.artwork_derivatives, public.artwork_revision
+TO beerpassport_server_runtime;
+
 -- Read-only supporting data and API key validation/creation.
 GRANT SELECT ON TABLE public.beverage_images TO beerpassport_server_runtime;
 GRANT SELECT, INSERT ON TABLE public.api_keys TO beerpassport_server_runtime;

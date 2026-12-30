@@ -4,6 +4,8 @@
 // { error: { code, message } } shape; auth failures come from the Phase 0
 // middleware before these handlers run.
 import { Router, Request, Response } from 'express';
+import { artworkTheme, catalogArtwork } from '../Artwork/catalog';
+import { catalogArtworkRouter } from './catalogArtwork';
 import { getPrisma } from '../Discovery/db';
 import { sendError, notFound } from '../Discovery/errors';
 import { parseFilters, parsePagination, MAX_INT4 } from '../Discovery/validate';
@@ -12,6 +14,7 @@ import { resolveImage, resolveImages } from '../Discovery/images';
 import { beverageSummary, emptyToNull, unknownNumber } from '../Discovery/serialize';
 
 const router = Router();
+router.use(catalogArtworkRouter(getPrisma));
 
 // S1 seam check and readiness: proves the router is mounted behind the auth
 // middleware and reports whether the database answers a trivial query.
@@ -35,7 +38,17 @@ router.get('/discovery/search', async (req: Request, res: Response) => {
       prisma,
       rows.map(r => ({ id: r.id, cat_id: r.cat_id })),
     );
-    const results = rows.map((row: SearchRow) =>
+    const artwork = await catalogArtwork(
+      prisma,
+      rows.map(row => ({
+        type: 'beer',
+        id: row.id,
+        styleId: row.style_id,
+        categoryId: row.cat_id,
+      })),
+      artworkTheme(req.query.theme),
+    );
+    const results = rows.map((row: SearchRow, index) =>
       beverageSummary(
         {
           id: row.id,
@@ -56,6 +69,7 @@ router.get('/discovery/search', async (req: Request, res: Response) => {
         },
         // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
         images.get(row.id)!,
+        artwork?.[index],
       ),
     );
     return res.json({
@@ -114,6 +128,16 @@ router.get('/discovery/browse', async (req: Request, res: Response) => {
       prisma,
       newest.map(b => ({ id: b.id, cat_id: b.cat_id })),
     );
+    const newestArtwork = await catalogArtwork(
+      prisma,
+      newest.map(b => ({
+        type: 'beer',
+        id: b.id,
+        styleId: b.style_id,
+        categoryId: b.cat_id,
+      })),
+      artworkTheme(req.query.theme),
+    );
     return res.json({
       shelves: [
         {
@@ -150,8 +174,10 @@ router.get('/discovery/browse', async (req: Request, res: Response) => {
           id: 'newest_additions',
           title: 'Newest additions',
           kind: 'beverage',
-          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-          items: newest.map(b => beverageSummary(b, newestImages.get(b.id)!)),
+          items: newest.map((b, index) =>
+            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+            beverageSummary(b, newestImages.get(b.id)!, newestArtwork?.[index]),
+          ),
         },
       ],
     });
@@ -175,6 +201,18 @@ router.get('/beverages/:id', async (req: Request, res: Response) => {
     });
     if (!beer) throw notFound('Beverage not found.');
     const image = await resolveImage(prisma, beer);
+    const artwork = await catalogArtwork(
+      prisma,
+      [
+        {
+          type: 'beer',
+          id: beer.id,
+          styleId: beer.style_id,
+          categoryId: beer.cat_id,
+        },
+      ],
+      artworkTheme(req.query.theme),
+    );
     return res.json({
       id: beer.id,
       name: beer.name,
@@ -199,6 +237,7 @@ router.get('/beverages/:id', async (req: Request, res: Response) => {
       image_url: image.image_url,
       image_kind: image.image_kind,
       image_provenance: image.image_provenance,
+      ...(artwork ? { artwork: artwork[0] } : {}),
     });
   } catch (err) {
     return sendError(res, err);

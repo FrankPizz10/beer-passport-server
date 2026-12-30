@@ -8,6 +8,7 @@ import {
 } from '../DBclient/userclient';
 import { checkValidUserName } from '../Utils';
 import { Prisma } from '@prisma/client';
+import { artworkTheme, selectedAvatar } from '../Artwork/catalog';
 
 const userRoutes: Express = express();
 
@@ -82,7 +83,12 @@ userRoutes.get('/api/userbyuid/', async (req: Request, res: Response) => {
       res.statusCode = 404;
       return res.json({ Error: 'User not found' });
     }
-    return res.send(user);
+    const artwork = await selectedAvatar(
+      prismaCtx.prisma,
+      user.avatar_id,
+      artworkTheme(req.query.theme),
+    );
+    return res.send({ ...user, ...(artwork ? { artwork } : {}) });
   } catch (err) {
     res.statusCode = 500;
     return res.json({ Error: 'Something went wrong' });

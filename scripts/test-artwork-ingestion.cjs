@@ -110,6 +110,7 @@ async function main() {
       'test/Artwork/ingestion.live.test.ts',
       'test/Artwork/review.live.test.ts',
       'test/Artwork/currentAssignment.live.test.ts',
+      'test/Artwork/resolver.live.test.ts',
       '--runInBand',
     ]);
   } finally {
