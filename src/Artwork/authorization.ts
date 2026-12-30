@@ -5,7 +5,7 @@ import { admin } from '../Firebase/firebase';
 // Match the admin application's current access model. Firebase establishes
 // identity only; the owner UID and current database grants establish access.
 export function artworkAuthorization(
-  getDb: () => PrismaClient,
+  getDb: () => PrismaClient | Promise<PrismaClient>,
   verify: (token: string) => Promise<{ uid?: string; user_id?: string }> = token =>
     admin.auth().verifyIdToken(token),
   owner: () => string | undefined = () => process.env.ADMIN_OWNER_UID,
@@ -29,7 +29,7 @@ export function artworkAuthorization(
     const ownerUid = owner();
     if (!ownerUid) return res.status(503).json({ message: 'Admin access unavailable' });
     try {
-      const db = getDb();
+      const db = await getDb();
       const user = await db.users.findUnique({ where: { uid }, select: { id: true } });
       if (!user) return res.status(401).json({ message: 'Unauthorized' });
       const role =

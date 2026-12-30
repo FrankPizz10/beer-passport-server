@@ -69,3 +69,32 @@ checks issue `SELECT 1` and require no table grant.
 This is a source-based privilege review. Any new query or route must update the
 role grant and verification files in the same change, with CI proving the
 disposable PostgreSQL behavior.
+
+## Separate artwork administration role
+
+The public runtime never writes artwork or reads administrator grants.
+`/admin/artwork` uses the dedicated `beerpassport_artwork_admin` login
+through `DATABASE_URL_ARTWORK_ADMIN`. The application verifies both
+`current_user` and `session_user` before admitting an admin request.
+Missing or incorrect configuration fails closed. The public API remains
+available independently.
+
+After migrations, the approved database operator runs
+`server/db/artwork-admin-role-bootstrap.sql`, provisions the login
+password through the protected credential process, then runs
+`server/db/artwork-admin-role.sql`. Connect as that login and run
+`server/db/verify-artwork-admin-role.sql`. Provision its URL separately
+from `DATABASE_URL` through the approved secret process. Never use a
+migration or public runtime login for this connection.
+
+The artwork role reads current admin grants and only user identity columns.
+It can write the artwork lifecycle tables required by the guarded routes.
+Immutable variants, derivatives, policies and audit events are append-only.
+It cannot modify user records, catalog records or admin grants. The public
+runtime keeps its read-only artwork metadata grants.
+
+Run `node scripts/test-artwork-roles.cjs` with installed dependencies and
+Docker to verify the roles and exercise owner ingestion, approval and
+publication using actual PostgreSQL logins. The harness owns a disposable
+loopback-only container and uses synthetic in-memory object storage.
+No shared database or credentials are used.
