@@ -200,3 +200,5 @@ jobs:
         run: npx prisma generate
       - name: Verify isolated artwork ingestion
         run: node scripts/test-artwork-ingestion.cjs
+      - name: Verify separate artwork administration and runtime roles
+        run: node scripts/test-artwork-roles.cjs

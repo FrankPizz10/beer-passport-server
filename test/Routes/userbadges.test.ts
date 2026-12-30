@@ -15,6 +15,11 @@ import { AddressInfo } from 'net';
 import userbadgeRoutes from '../../src/Routes/userbadges';
 import { calculateCollectionProgress, getUserBadgeCount } from '../../src/DBclient/userBadgeClient';
 
+jest.mock('../../src/Discovery/db', () => ({ getPrisma: jest.fn(() => ({})) }));
+jest.mock('../../src/Artwork/catalog', () => ({
+  artworkTheme: () => 'day',
+  collectionArtwork: jest.fn(async (...args: unknown[]) => args[1]),
+}));
 jest.mock('../../src/DBclient/userBadgeClient', () => ({
   calculateCollectionProgress: jest.fn(),
   getUserBadgeCount: jest.fn(),

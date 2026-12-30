@@ -19,6 +19,8 @@ import {
   assignmentPreview,
 } from '../Artwork/review';
 import { ArtworkSubmission, ArtworkVariant } from '../Artwork/ingestion';
+import { artworkTarget, artworkTheme, artworkSigner, targetFromWhere } from '../Artwork/catalog';
+import { resolveArtworkBatch } from '../Artwork/resolver';
 
 class InputError extends Error {}
 const bad = (): never => {
@@ -482,6 +484,27 @@ export function artworkRouter(
     endpoint(async (req, res) => {
       const b = fields(req.body, ['derivativeId']);
       res.json(await assignmentPreview(getDb(), getStore(), id(req.params.id), id(b.derivativeId)));
+    }),
+  );
+  // Preview published inheritance using the same resolver as catalog clients.
+  // Draft preview and composition rendering are separate workflows.
+  r.get(
+    '/resolution',
+    endpoint(async (req, res) => {
+      const { theme = 'day', ...targetQuery } = req.query;
+      if (theme !== 'day' && theme !== 'night') return bad();
+      const where = currentAssignmentWhere(targetQuery);
+      const [type, value] = targetFromWhere(where);
+      const db = getDb();
+      const target = await artworkTarget(db, type, value);
+      if (!target) return res.status(404).json({ error: { code: 'artwork_target_not_found' } });
+      const [artwork] = await resolveArtworkBatch(
+        db,
+        [target],
+        artworkTheme(theme),
+        artworkSigner(),
+      );
+      return res.json({ artwork });
     }),
   );
   r.get(

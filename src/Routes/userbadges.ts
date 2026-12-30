@@ -1,6 +1,8 @@
 import express, { Express, Request, Response } from 'express';
 import { calculateCollectionProgress, getUserBadgeCount } from '../DBclient/userBadgeClient';
 import { canViewUserActivity } from '../DBclient/privacy';
+import { artworkTheme, collectionArtwork } from '../Artwork/catalog';
+import { getPrisma } from '../Discovery/db';
 
 const userbadgeRoutes: Express = express();
 
@@ -12,7 +14,14 @@ userbadgeRoutes.get('/api/userbadges/', async (req: Request, res: Response) => {
       res.statusCode = 404;
       return res.json({ Error: 'UserBadges not found' });
     }
-    return res.send(userBadges);
+    const collections = await collectionArtwork(
+      getPrisma(),
+      userBadges.map(b => b.collection),
+      artworkTheme(req.query.theme),
+    );
+    return res.send(
+      userBadges.map((badge, index) => ({ ...badge, collection: collections[index] })),
+    );
   } catch (err) {
     res.statusCode = 500;
     return res.json({ Error: 'Something went wrong' });
@@ -44,7 +53,14 @@ userbadgeRoutes.get('/api/userbadges/:id', async (req: Request, res: Response) =
       res.statusCode = 404;
       return res.json({ Error: 'UserBadges not found' });
     }
-    return res.send(userBadges);
+    const collections = await collectionArtwork(
+      getPrisma(),
+      userBadges.map(b => b.collection),
+      artworkTheme(req.query.theme),
+    );
+    return res.send(
+      userBadges.map((badge, index) => ({ ...badge, collection: collections[index] })),
+    );
   } catch (err) {
     res.statusCode = 500;
     return res.json({ Error: 'Something went wrong' });

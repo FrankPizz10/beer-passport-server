@@ -50,6 +50,17 @@ BEGIN
     RAISE EXCEPTION 'Unexpected extra table privileges on beverage_images or api_keys';
   END IF;
 
+  FOREACH table_name IN ARRAY ARRAY[
+    'avatar_catalog', 'artwork_assignments', 'artwork_versions',
+    'artwork_variants', 'artwork_derivatives', 'artwork_revision'
+  ] LOOP
+    IF NOT has_table_privilege(current_user, format('public.%I', table_name), 'SELECT')
+       OR has_table_privilege(current_user, format('public.%I', table_name),
+         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN
+      RAISE EXCEPTION 'Unexpected artwork resolution privileges on public.%', table_name;
+    END IF;
+  END LOOP;
+
   -- Enumerate every public table so an accidental future broad grant cannot
   -- hide outside the explicit deny list below.
   FOR role_record IN
@@ -60,7 +71,9 @@ BEGIN
     IF role_record.object_name <> ALL (ARRAY[
       'users', 'user_beers', 'user_badges', 'collections', 'collection_beers',
       'friends', 'follow_requests', 'notifications', 'beers', 'breweries',
-      'categories', 'styles', 'beverage_images', 'api_keys'
+      'categories', 'styles', 'beverage_images', 'api_keys',
+      'avatar_catalog', 'artwork_assignments', 'artwork_versions',
+      'artwork_variants', 'artwork_derivatives', 'artwork_revision'
     ]) AND has_table_privilege(current_user,
       format('public.%I', role_record.object_name),
       'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN

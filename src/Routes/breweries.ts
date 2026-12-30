@@ -1,6 +1,7 @@
 import express, { Express } from 'express';
 import { getBeersByBrewery } from '../DBclient/beerclient';
 import { prismaCtx } from '..';
+import { artworkTheme, catalogArtwork } from '../Artwork/catalog';
 
 const brewereyRoutes: Express = express();
 
@@ -103,7 +104,12 @@ brewereyRoutes.get('/api/breweries/:id', async (req, res) => {
       res.statusCode = 404;
       return res.json({ Error: 'Brewery not found' });
     }
-    return res.send(brewery);
+    const artwork = await catalogArtwork(
+      prismaCtx.prisma,
+      [{ type: 'brewery', id: brewery.id }],
+      artworkTheme(req.query.theme),
+    );
+    return res.send({ ...brewery, ...(artwork ? { artwork: artwork[0] } : {}) });
   } catch (err) {
     res.statusCode = 500;
     return res.json({ Error: 'Something went wrong getting brewery' });

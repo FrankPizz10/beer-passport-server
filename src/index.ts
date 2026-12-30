@@ -6,6 +6,8 @@ import { createContext } from '../context';
 import { decodeAPIKey, decodeUserToken } from './Middleware/authUsers';
 import adminRoutes from './Routes/admins';
 import { artworkRouter } from './Routes/artwork';
+import { artworkAdminDb, verifiedArtworkAdminDb } from './Artwork/adminDb';
+import { artworkAuthorization } from './Artwork/authorization';
 import userRoutes from './Routes/users';
 import beerRoutes from './Routes/beers';
 import breweryRoutes from './Routes/breweries';
@@ -73,7 +75,7 @@ app.use(cors());
 // Authenticate before accepting the larger, bounded ingestion body.
 app.use(
   '/admin/artwork',
-  artworkRouter(() => prismaCtx.prisma),
+  artworkRouter(artworkAdminDb, undefined, artworkAuthorization(verifiedArtworkAdminDb)),
 );
 
 app.use(
