@@ -96,6 +96,41 @@ API runs with `ADMIN_OWNER_UID=local-alex`. Rerunning the seeder refreshes the
 test accounts and fixtures without duplicating that admin grant or audit event.
 These fixed credentials are for local testing only.
 
+### Add local activity for Riley
+
+The optional Riley workflow uses the existing local Auth account, profile and
+catalog collections. It adds beer logs with alternating likes for Local Fresh
+Finds, one beer from Local Classic Styles, and an earned badge for the completed
+collection. Existing logs and badges are preserved. It does not create users,
+change friendships or roles, or update other accounts. It requires the local
+catalog and Riley profile to have been provisioned already.
+
+With the verified local API container running, preview the candidate counts:
+
+```sh
+docker compose -f docker-compose.local.yml exec api node scripts/riley-local-activity.cjs
+```
+
+After reviewing the preview, explicitly apply the additions:
+
+```sh
+docker compose -f docker-compose.local.yml exec api node scripts/riley-local-activity.cjs --apply
+```
+
+Use the Compose project that owns your local stack if it differs from the
+default. Sign in as Riley in the simulator and inspect the Passport and
+Collections screens. Repeating apply adds only missing rows. This workflow
+does not reset Riley's activity. The script requires DEV, the local database
+and Auth Emulator settings, and checks Riley's profile and emulator identity.
+Do not run the broad user seeder to refresh Riley alone.
+
+Focused checks run without a database:
+
+```sh
+node --test scripts/riley-local-activity.test.cjs
+node scripts/riley-local-activity.cjs --help
+```
+
 Stop the API and database while preserving local data:
 
 ```sh
