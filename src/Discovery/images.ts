@@ -14,7 +14,7 @@
 import { PrismaClient } from '@prisma/client';
 import { ImageFields } from './serialize';
 
-const CATEGORY_ILLUSTRATIONS: Record<number, string> = {};
+const categoryIllustrations: Record<number, string> = {};
 
 type ImageRow = {
   beverage_id: number;
@@ -32,11 +32,7 @@ type ImageRow = {
 // image whose rights are not clearly open) is B.
 export const deriveTier = (licenseType: string): 'A' | 'B' | 'C' => {
   const license = (licenseType || '').toUpperCase();
-  if (
-    license.includes('CC0') ||
-    license.includes('PUBLIC DOMAIN') ||
-    license.startsWith('CC BY')
-  ) {
+  if (license.includes('CC0') || license.includes('PUBLIC DOMAIN') || license.startsWith('CC BY')) {
     return 'A';
   }
   if (license.includes('ALL RIGHTS RESERVED') || license.includes('PROPRIETARY')) {
@@ -61,9 +57,7 @@ const toImageFields = (row: ImageRow): ImageFields => ({
 
 const fallbackFields = (categoryId: number | null | undefined): ImageFields => {
   const illustration =
-    categoryId !== null && categoryId !== undefined
-      ? CATEGORY_ILLUSTRATIONS[categoryId]
-      : undefined;
+    categoryId !== null && categoryId !== undefined ? categoryIllustrations[categoryId] : undefined;
   if (illustration) {
     return { image_url: illustration, image_kind: 'category', image_provenance: null };
   }
