@@ -39,6 +39,75 @@ const fields = (value: unknown, allowed: string[]): Record<string, unknown> => {
     return bad();
   return value as Record<string, unknown>;
 };
+// Keep these combinations aligned with the database target-role constraint.
+const targetRoles: Record<string, readonly string[]> = {
+  beer: ['scene', 'glassware'],
+  style: ['scene', 'glassware'],
+  category: ['scene', 'glassware'],
+  brewery: ['scene'],
+  collection: ['scene', 'collection_stamp'],
+  avatar: ['avatar'],
+};
+const globalRoles: Record<string, string> = {
+  'global.stamp.generic': 'collection_stamp',
+  'global.scene.default': 'scene',
+  'global.glassware.default': 'glassware',
+  'home.hero': 'scene',
+  'passport.cover': 'passport',
+  'app.icon': 'icon',
+  'app.splash': 'screen_art',
+  'screen.empty_state': 'screen_art',
+  'screen.recovery': 'screen_art',
+};
+
+const currentAssignmentWhere = (query: Request['query']): Prisma.artwork_assignmentsWhereInput => {
+  if (Object.keys(query).some(key => !['targetType', 'targetId', 'role'].includes(key)))
+    return bad();
+  const { targetType, targetId, role } = query;
+  if (typeof targetType !== 'string' || typeof targetId !== 'string' || typeof role !== 'string')
+    return bad();
+  if (targetType === 'global') {
+    if (
+      !Object.prototype.hasOwnProperty.call(globalRoles, targetId) ||
+      globalRoles[targetId] !== role
+    )
+      return bad();
+    return { global_slot: targetId, role, status: 'published' };
+  }
+  if (
+    !Object.prototype.hasOwnProperty.call(targetRoles, targetType) ||
+    !targetRoles[targetType].includes(role)
+  )
+    return bad();
+  const where: Prisma.artwork_assignmentsWhereInput = { role, status: 'published' };
+  if (targetType === 'avatar') {
+    if (!/^AV-(0[1-9]|1[0-3])$/.test(targetId)) return bad();
+    where.avatar_id = targetId;
+  } else {
+    const value = id(targetId);
+    switch (targetType) {
+      case 'beer':
+        where.beer_id = value;
+        break;
+      case 'style':
+        where.style_id = value;
+        break;
+      case 'category':
+        where.category_id = value;
+        break;
+      case 'brewery':
+        where.brewery_id = value;
+        break;
+      case 'collection':
+        where.collection_id = value;
+        break;
+      default:
+        return bad();
+    }
+  }
+  return where;
+};
+
 const actor = (res: Response): string => {
   const uid = res.locals.firebaseUid;
   if (!res.locals.user || typeof uid !== 'string' || !uid.length || uid.length > 128)
@@ -117,11 +186,14 @@ export function artworkRouter(
   authorize = artworkAuthorization(getDb),
 ) {
   const r = Router();
+  r.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   r.use(authorize);
   r.use((_req, res, next) => {
     try {
       actor(res);
-      res.set('Cache-Control', 'no-store');
       next();
     } catch (e) {
       respond(res, e);
@@ -410,6 +482,35 @@ export function artworkRouter(
     endpoint(async (req, res) => {
       const b = fields(req.body, ['derivativeId']);
       res.json(await assignmentPreview(getDb(), getStore(), id(req.params.id), id(b.derivativeId)));
+    }),
+  );
+  r.get(
+    '/assignments/current',
+    endpoint(async (req, res) => {
+      const where = currentAssignmentWhere(req.query);
+      const current = await getDb().artwork_assignments.findFirst({
+        where,
+        select: {
+          id: true,
+          asset_id: true,
+          version_id: true,
+          role: true,
+          placement: true,
+          asset: { select: { title: true } },
+          version: { select: { version_number: true } },
+        },
+      });
+      res.json({
+        current: current && {
+          id: current.id,
+          assetId: current.asset_id,
+          versionId: current.version_id,
+          versionNumber: current.version.version_number,
+          role: current.role,
+          placement: current.placement,
+          assetTitle: current.asset.title,
+        },
+      });
     }),
   );
   r.get(

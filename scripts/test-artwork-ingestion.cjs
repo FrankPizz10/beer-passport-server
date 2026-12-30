@@ -109,6 +109,7 @@ async function main() {
       'node_modules/jest/bin/jest.js',
       'test/Artwork/ingestion.live.test.ts',
       'test/Artwork/review.live.test.ts',
+      'test/Artwork/currentAssignment.live.test.ts',
       '--runInBand',
     ]);
   } finally {
