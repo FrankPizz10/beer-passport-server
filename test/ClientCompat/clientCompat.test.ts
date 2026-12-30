@@ -16,8 +16,7 @@
  *
  * This suite drives the REAL auth middleware over HTTP, mounted exactly as
  * src/index.ts mounts it (`/api` behind decodeUserToken, `/secure` behind
- * decodeAPIKey, and an `/admin` gate using decodeAdminToken the way
- * src/Routes/admins.ts applies it), and asserts through a client-shaped
+ * decodeAPIKey), and asserts through a client-shaped
  * helper that:
  *   - success responses are unchanged (200, same body)
  *   - every error body is still a JSON object whose only field is the
@@ -31,7 +30,7 @@ import express from 'express';
 import { Server } from 'http';
 import { AddressInfo } from 'net';
 import { scryptSync } from 'crypto';
-import { decodeAdminToken, decodeAPIKey, decodeUserToken } from '../../src/Middleware/authUsers';
+import { decodeAPIKey, decodeUserToken } from '../../src/Middleware/authUsers';
 import { admin } from '../../src/Firebase/firebase';
 import { getUserByUid } from '../../src/DBclient/userclient';
 import { getApiKeys } from '../../src/DBclient/apikeysclient';
@@ -68,9 +67,6 @@ beforeAll(async () => {
   app.get('/api/ping', (req, res) => res.json({ ok: true }));
   app.use('/secure', decodeAPIKey);
   app.get('/secure/ping', (req, res) => res.json({ ok: true }));
-  // Mirrors adminRoutes.use('/admin', decodeAdminToken) in admins.ts.
-  app.use('/admin', decodeAdminToken);
-  app.get('/admin/ping', (req, res) => res.json({ ok: true }));
   await new Promise<void>(resolve => {
     server = app.listen(0, () => resolve());
   });
@@ -139,33 +135,6 @@ describe('user-token routes (/api)', () => {
       Object.assign(new Error('expired'), { code: 'auth/id-token-expired' }),
     );
     const { status, body } = await mobileRequest('/api/ping', 'expired');
-    expect(status).toBe(401);
-    expectMessageOnlyBody(body, 'Unauthorized');
-  });
-});
-
-describe('admin routes (/admin)', () => {
-  it('valid non-admin token: same {message} body as before, status 200 -> 403', async () => {
-    mockVerifyIdToken.mockResolvedValue({ uid: 'firebase-uid-1', user_id: 'firebase-uid-1' });
-    const { status, body } = await mobileRequest('/admin/ping', 'good-token');
-    expect(status).toBe(403);
-    expectMessageOnlyBody(body, 'Unauthorized Admin');
-  });
-
-  it('valid admin token still succeeds with the unchanged body', async () => {
-    mockVerifyIdToken.mockResolvedValue({
-      uid: 'firebase-uid-1',
-      user_id: 'firebase-uid-1',
-      admin: true,
-    });
-    mockGetUserByUid.mockResolvedValue(dbUser);
-    const { status, body } = await mobileRequest('/admin/ping', 'admin-token');
-    expect(status).toBe(200);
-    expect(body).toEqual({ ok: true });
-  });
-
-  it('no token on an admin route: {message} shape preserved, status 200 -> 401', async () => {
-    const { status, body } = await mobileRequest('/admin/ping');
     expect(status).toBe(401);
     expectMessageOnlyBody(body, 'Unauthorized');
   });

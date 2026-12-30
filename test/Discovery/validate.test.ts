@@ -9,21 +9,21 @@ import { ApiError } from '../../src/Discovery/errors';
 const fakePrisma = (existing: { styles?: number; breweries?: number; categories?: number }) =>
   ({
     styles: {
-      findUnique: jest.fn().mockResolvedValue(
-        existing.styles !== undefined ? { id: existing.styles } : null,
-      ),
+      findUnique: jest
+        .fn()
+        .mockResolvedValue(existing.styles !== undefined ? { id: existing.styles } : null),
     },
     breweries: {
-      findUnique: jest.fn().mockResolvedValue(
-        existing.breweries !== undefined ? { id: existing.breweries } : null,
-      ),
+      findUnique: jest
+        .fn()
+        .mockResolvedValue(existing.breweries !== undefined ? { id: existing.breweries } : null),
     },
     categories: {
-      findUnique: jest.fn().mockResolvedValue(
-        existing.categories !== undefined ? { id: existing.categories } : null,
-      ),
+      findUnique: jest
+        .fn()
+        .mockResolvedValue(existing.categories !== undefined ? { id: existing.categories } : null),
     },
-  }) as never;
+  } as never);
 
 describe('parsePagination', () => {
   it('defaults to page 1, page_size 20', () => {
@@ -77,15 +77,12 @@ describe('parseFilters', () => {
   });
   it('rejects a style_id above the Postgres int4 range with 400, before any lookup (QA F1)', async () => {
     const prisma = fakePrisma({});
-    await expect(
-      parseFilters(prisma, { style_id: '99999999999999999999' }),
-    ).rejects.toMatchObject({
+    await expect(parseFilters(prisma, { style_id: '99999999999999999999' })).rejects.toMatchObject({
       status: 400,
       code: 'invalid_parameter',
     });
-    const stylesFindUnique = (
-      prisma as unknown as { styles: { findUnique: jest.Mock } }
-    ).styles.findUnique;
+    const stylesFindUnique = (prisma as unknown as { styles: { findUnique: jest.Mock } }).styles
+      .findUnique;
     expect(stylesFindUnique).not.toHaveBeenCalled();
   });
   it('rejects a category_id just above the int4 max with 400, before any lookup (QA F1)', async () => {
@@ -94,9 +91,8 @@ describe('parseFilters', () => {
       status: 400,
       code: 'invalid_parameter',
     });
-    const categoriesFindUnique = (
-      prisma as unknown as { categories: { findUnique: jest.Mock } }
-    ).categories.findUnique;
+    const categoriesFindUnique = (prisma as unknown as { categories: { findUnique: jest.Mock } })
+      .categories.findUnique;
     expect(categoriesFindUnique).not.toHaveBeenCalled();
   });
   it('accepts the int4 max as a filter ID when it exists (QA F1 boundary)', async () => {

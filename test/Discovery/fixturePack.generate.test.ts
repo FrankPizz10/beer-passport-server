@@ -31,8 +31,8 @@ jest.mock('@sentry/node', () => ({
   captureException: jest.fn(),
 }));
 
-const generate = process.env.PILOT_GENERATE_PACK === '1';
-const describeGen = generate ? describe : describe.skip;
+const GENERATE_PACK = process.env.PILOT_GENERATE_PACK === '1';
+const describeGen = GENERATE_PACK ? describe : describe.skip;
 
 jest.setTimeout(120000);
 

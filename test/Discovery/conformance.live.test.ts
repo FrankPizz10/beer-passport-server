@@ -35,8 +35,8 @@ jest.mock('@sentry/node', () => ({
   captureException: jest.fn(),
 }));
 
-const live = process.env.PILOT_LIVE_DB === '1';
-const describeLive = live ? describe : describe.skip;
+const LIVE_ENABLED = process.env.PILOT_LIVE_DB === '1';
+const describeLive = LIVE_ENABLED ? describe : describe.skip;
 
 jest.setTimeout(300000);
 

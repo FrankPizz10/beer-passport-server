@@ -16,19 +16,19 @@
  *   GET /api/userbadges/:id  (src/Routes/userbadges.ts)
  */
 describe('F-4 private-profile enforcement (DEFERRED, awaiting product decision)', () => {
-  it.skip('denies user B reading private user A\'s GET /api/userbeers/:id with 403 and no data', () => {
+  it.skip("denies user B reading private user A's GET /api/userbeers/:id with 403 and no data", () => {
     // Pending the F-4 decision and implementation.
   });
 
-  it.skip('denies user B reading private user A\'s GET /api/triedbeers/:id with 403 and no data', () => {
+  it.skip("denies user B reading private user A's GET /api/triedbeers/:id with 403 and no data", () => {
     // Pending the F-4 decision and implementation.
   });
 
-  it.skip('denies user B reading private user A\'s GET /api/likedbeers/:id with 403 and no data', () => {
+  it.skip("denies user B reading private user A's GET /api/likedbeers/:id with 403 and no data", () => {
     // Pending the F-4 decision and implementation.
   });
 
-  it.skip('denies user B reading private user A\'s GET /api/userbadges/:id with 403 and no data', () => {
+  it.skip("denies user B reading private user A's GET /api/userbadges/:id with 403 and no data", () => {
     // Pending the F-4 decision and implementation.
   });
 });

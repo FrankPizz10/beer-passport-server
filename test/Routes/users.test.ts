@@ -100,7 +100,7 @@ describe('POST /api/users', () => {
     });
   });
 
-  it('rejects registering with another user\'s uid and creates no row (F-1 regression)', async () => {
+  it("rejects registering with another user's uid and creates no row (F-1 regression)", async () => {
     const response = await postUser({
       uid: 'victim-uid',
       email: 'attacker@example.com',
