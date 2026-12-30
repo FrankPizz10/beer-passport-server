@@ -37,6 +37,7 @@ decimal strings.
 | POST /assets/:id/retire | owner | `{}` | `{revision}` |
 | POST /assets/:id/restore | owner | `{versionId}` | `{revision}` |
 | POST /assignments | owner | `{assetId, versionId, target: {type, id}, placement?, exceptionReason?}` | draft assignment (201) |
+| GET /assignments/current?targetType=beer&targetId=12&role=scene | admin | exact typed target and role | `{current: AssignmentSummary\|null}` |
 | GET /assignments/:id | admin | — | assignment with ordered events |
 | POST /assignments/:id/preview | admin | `{derivativeId}` | `{url, expiresIn: 120}` for a currently published pin |
 | POST /assignments/:id/publish | owner | `{expectedCurrentId: number\|null}` | `{assignmentId, revision}` |
@@ -96,6 +97,36 @@ assignment to retired, immediately preventing new assignment preview URLs.
 Historical pins and events remain intact. Library previews are for authorized
 administrative inspection of a derivative, including drafts; they do not
 authorize assignment delivery. Master URLs are never signed or returned.
+
+### Current published assignment
+
+The authenticated current lookup searches across all assets for the exact target
+and role with status `published`. It returns `{current: null}` only when no
+published pin exists. Otherwise `current` contains `id`, `assetId`,
+`versionId`, `versionNumber`, `role`, `placement`, and `assetTitle`.
+Retired assets or versions can still have published pins. No storage references
+or URLs are returned. Responses use `Cache-Control: no-store`.
+
+Numeric IDs for beer, style, category, brewery and collection must be positive
+PostgreSQL integers. Avatar IDs are the curated strings AV-01 through AV-13.
+Supported target and role pairs are
+
+- beer, style, category — scene or glassware
+- brewery — scene
+- collection — scene or collection_stamp
+- avatar — avatar
+- global — the slot ID determines the role
+
+Global slots are global.stamp.generic (collection_stamp), global.scene.default
+and home.hero (scene), global.glassware.default (glassware), passport.cover
+(passport), app.icon (icon), and app.splash, screen.empty_state and
+screen.recovery (screen_art).
+
+Invalid or missing parameters and unsupported combinations return 400.
+Authorization is checked against current grants on every request. Database
+failures return 503 and must never be interpreted as an empty slot. Use the
+returned ID or confirmed null as `expectedCurrentId` for publication or
+rollback. A conflict requires a fresh lookup and explicit confirmation.
 
 Approval, publication, rollback and restoration verify the registered policy,
 provenance, rights, full variant and derivative coverage, canonical references,
