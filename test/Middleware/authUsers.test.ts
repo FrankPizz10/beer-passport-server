@@ -13,7 +13,7 @@
  */
 import { scryptSync } from 'crypto';
 import type { Request, Response } from 'express';
-import { decodeAdminToken, decodeAPIKey, decodeUserToken } from '../../src/Middleware/authUsers';
+import { decodeAPIKey, decodeUserToken } from '../../src/Middleware/authUsers';
 import { admin } from '../../src/Firebase/firebase';
 import { getUserByUid } from '../../src/DBclient/userclient';
 import { getApiKeys } from '../../src/DBclient/apikeysclient';
@@ -247,95 +247,6 @@ describe('decodeUserToken', () => {
     await decodeUserToken(req, res, next);
     expect(res.statusCode).toBe(500);
     expect(res.body).toEqual({ message: 'Auth Internal Error' });
-    expect(next).not.toHaveBeenCalled();
-  });
-});
-
-describe('decodeAdminToken', () => {
-  it('returns 401 when there is no Authorization header', async () => {
-    const { req, res, next } = makeReqRes({});
-    await decodeAdminToken(req, res, next);
-    expect(res.statusCode).toBe(401);
-    expect(res.body).toEqual({ message: 'Unauthorized' });
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('returns 401 (not a 200/500 internal error) for a malformed header', async () => {
-    const { req, res, next } = makeReqRes({ authorization: 'Bearer' });
-    await decodeAdminToken(req, res, next);
-    expect(res.statusCode).toBe(401);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('returns 401 for an invalid token', async () => {
-    mockVerifyIdToken.mockRejectedValue(authError('auth/argument-error'));
-    const { req, res, next } = makeReqRes({ authorization: 'Bearer garbage' });
-    await decodeAdminToken(req, res, next);
-    expect(res.statusCode).toBe(401);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('returns 401 for an expired token', async () => {
-    mockVerifyIdToken.mockRejectedValue(authError('auth/id-token-expired'));
-    const { req, res, next } = makeReqRes({ authorization: 'Bearer expired' });
-    await decodeAdminToken(req, res, next);
-    expect(res.statusCode).toBe(401);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('returns 403 for a valid token without the admin claim', async () => {
-    mockVerifyIdToken.mockResolvedValue({ uid: 'firebase-uid-1', user_id: 'firebase-uid-1' });
-    const { req, res, next } = makeReqRes({ authorization: 'Bearer good' });
-    await decodeAdminToken(req, res, next);
-    expect(res.statusCode).toBe(403);
-    expect(res.body).toEqual({ message: 'Unauthorized Admin' });
-    expect(next).not.toHaveBeenCalled();
-    expect(mockGetUserByUid).not.toHaveBeenCalled();
-  });
-
-  it('calls next for a valid admin token with a database row', async () => {
-    mockVerifyIdToken.mockResolvedValue({
-      uid: 'firebase-uid-1',
-      user_id: 'firebase-uid-1',
-      admin: true,
-    });
-    mockGetUserByUid.mockResolvedValue(dbUser);
-    const { req, res, next } = makeReqRes({ authorization: 'Bearer good' });
-    await decodeAdminToken(req, res, next);
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(res.locals.user).toEqual(dbUser);
-    expect(res.locals.firebaseUid).toBe('firebase-uid-1');
-  });
-
-  it('binds the admin identity to the token, not a supplied artwork actor', async () => {
-    mockVerifyIdToken.mockResolvedValue({
-      uid: 'firebase-uid-1',
-      user_id: 'firebase-uid-1',
-      admin: true,
-    });
-    mockGetUserByUid.mockResolvedValue(dbUser);
-    const { req, res, next } = makeReqRes({
-      authorization: 'Bearer good',
-      method: 'POST',
-      path: '/admin/artwork/assignments',
-    });
-    req.body = { actor_uid: 'other-user' };
-    await decodeAdminToken(req, res, next);
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(mockGetUserByUid).toHaveBeenCalledWith('firebase-uid-1');
-    expect(res.locals.firebaseUid).toBe('firebase-uid-1');
-  });
-
-  it('returns 401 for a valid admin token whose uid has no database row', async () => {
-    mockVerifyIdToken.mockResolvedValue({
-      uid: 'firebase-uid-9',
-      user_id: 'firebase-uid-9',
-      admin: true,
-    });
-    mockGetUserByUid.mockResolvedValue(null);
-    const { req, res, next } = makeReqRes({ authorization: 'Bearer good' });
-    await decodeAdminToken(req, res, next);
-    expect(res.statusCode).toBe(401);
     expect(next).not.toHaveBeenCalled();
   });
 });

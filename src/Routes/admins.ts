@@ -1,82 +1,22 @@
 import express, { Express, Request, Response } from 'express';
 import { prismaCtx } from '../index';
-import { decodeAdminToken } from '../Middleware/authUsers';
-import { deleteUser, getAllUsers, getUserByUid } from '../DBclient/userclient';
+import { artworkAuthorization } from '../Artwork/authorization';
+import { legacyAdminReads, blockLegacyWrites } from './legacyAdminReads';
+import { deleteUser } from '../DBclient/userclient';
 import { generateKey, generateSecretHash } from '../Middleware/apiKeys';
-import { admin } from '../Firebase/firebase';
 const adminRoutes: Express = express();
 
-adminRoutes.use('/admin', decodeAdminToken);
+adminRoutes.use(
+  '/admin',
+  artworkAuthorization(() => prismaCtx.prisma),
+);
 
-// Legacy writes bypass the newer catalog review and owner-approval controls.
-// Keep reads available, but fail closed until equivalent guarded APIs exist.
-adminRoutes.use('/admin', (req: Request, res: Response, next) => {
-  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
-  return res.status(403).json({ message: 'Legacy admin writes are disabled.' });
-});
+adminRoutes.use('/admin', blockLegacyWrites);
 
-adminRoutes.get('/admin', (req: Request, res: Response) => {
-  return res.send('Success!');
-});
-
-// Get all users
-adminRoutes.get('/admin/users', async (req: Request, res: Response) => {
-  const users = await getAllUsers();
-  return res.send(users);
-});
-
-// Get Firebase auth users
-adminRoutes.get('/admin/firebaseusers', async (req: Request, res: Response) => {
-  try {
-    const listUsers = await admin.auth().listUsers();
-    const users = listUsers.users.map(userRecord => ({
-      uid: userRecord.uid,
-      email: userRecord.email,
-      createdAt: userRecord.metadata.creationTime,
-      lastSignedInAt: userRecord.metadata.lastSignInTime,
-    }));
-    res.json(users);
-  } catch (error) {
-    console.error('Error listing users:', error);
-    res.status(500).send('Error listing users');
-  }
-});
-
-// Get user by id
-adminRoutes.get('/admin/users/:id', async (req: Request, res: Response) => {
-  try {
-    const user = await prismaCtx.prisma.users.findUnique({
-      where: {
-        id: parseInt(req.params.id),
-      },
-    });
-    if (!user) {
-      res.statusCode = 404;
-      return res.json({ Errror: 'User not found' });
-    }
-    return res.send(user);
-  } catch (err) {
-    console.log('Errored');
-    res.statusCode = 500;
-    return res.json({ Error: 'Something went wrong' });
-  }
-});
-
-// Get user by uid
-adminRoutes.get('/admin/userbyuid/:uid', async (req: Request, res: Response) => {
-  try {
-    const user = await getUserByUid(req.params.uid);
-    if (!user) {
-      res.statusCode = 404;
-      return res.json({ Error: 'User not found' });
-    }
-    return res.send(user);
-  } catch (err) {
-    console.log('Errored');
-    res.statusCode = 500;
-    return res.json({ Error: 'Something went wrong' });
-  }
-});
+adminRoutes.use(
+  '/admin',
+  legacyAdminReads(() => prismaCtx.prisma),
+);
 
 // Delete user
 adminRoutes.delete('/admin/users/:uid', async (req: Request, res: Response) => {

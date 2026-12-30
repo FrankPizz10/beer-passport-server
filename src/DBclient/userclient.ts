@@ -5,11 +5,6 @@ import { getCollectionSize } from './gettableinfo';
 import { calcCollectionProgressionForUserBeer, recordEarnedBadges } from './userBadgeClient';
 import { getFriendPair } from './privacy';
 
-export const getAllUsers = async () => {
-  const users = await prismaCtx.prisma.users.findMany();
-  return users;
-};
-
 export const getAllUserBasicInfo = async () => {
   const users = await prismaCtx.prisma.users.findMany({
     select: {

@@ -104,56 +104,6 @@ export const decodeUserToken = async (req: Request, res: Response, next: NextFun
   return next();
 };
 
-export const decodeAdminToken = async (req: Request, res: Response, next: NextFunction) => {
-  if (!req.headers.authorization) {
-    res.statusCode = 401;
-    return res.json({ message: 'Unauthorized' });
-  }
-  const token = req.headers.authorization.split(' ')[1];
-  if (!token || token === 'undefined') {
-    res.statusCode = 401;
-    return res.json({ message: 'Unauthorized' });
-  }
-  let decodeValue;
-  try {
-    decodeValue = await admin.auth().verifyIdToken(token);
-  } catch (e) {
-    if (isAuthError(e)) {
-      // Invalid or expired token (a malformed header lands here too).
-      res.statusCode = 401;
-      return res.json({ message: 'Unauthorized' });
-    }
-    res.statusCode = 500;
-    return res.json({ message: 'Auth Admin Internal Error' });
-  }
-  if (!decodeValue) {
-    res.statusCode = 401;
-    return res.json({ message: 'Unauthorized' });
-  }
-  if (!decodeValue.admin) {
-    // Authenticated, but not an admin: the textbook 403 case.
-    res.statusCode = 403;
-    return res.json({ message: 'Unauthorized Admin' });
-  }
-  res.locals.firebaseUid = decodeValue.uid || decodeValue.user_id;
-  let user;
-  try {
-    user = await getUserByUid(decodeValue.user_id);
-  } catch (e) {
-    res.statusCode = 500;
-    return res.json({ message: 'Auth Admin Internal Error' });
-  }
-  if (!user) {
-    // Same unresolvable-identity rule as decodeUserToken. Note this removes
-    // the previous accidental behavior where an admin-claim token with no
-    // database row had full admin access (QA finding F-10).
-    res.statusCode = 401;
-    return res.json({ message: 'Unauthorized' });
-  }
-  res.locals.user = user;
-  return next();
-};
-
 export const decodeAPIKey = async (req: Request, res: Response, next: NextFunction) => {
   if (!req.headers.authorization) {
     res.statusCode = 401;
