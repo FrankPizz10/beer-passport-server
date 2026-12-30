@@ -21,6 +21,8 @@ import {
 import { ArtworkSubmission, ArtworkVariant } from '../Artwork/ingestion';
 import { artworkTarget, artworkTheme, artworkSigner, targetFromWhere } from '../Artwork/catalog';
 import { resolveArtworkBatch } from '../Artwork/resolver';
+import type { ArtworkRole } from '../Artwork/resolver';
+import { validPlacement } from '../Artwork/composition';
 
 class InputError extends Error {}
 const bad = (): never => {
@@ -447,6 +449,7 @@ export function artworkRouter(
         const v = await tx.artwork_versions.findUnique({ where: { id: versionId } });
         if (!a || !v || v.asset_id !== assetId || a.status === 'retired' || v.status === 'retired')
           throw new ArtworkStateError('Asset or version is not assignable.');
+        if (!validPlacement(placement, a.role as ArtworkRole)) return bad();
         const data = {
           role: a.role,
           asset_id: assetId,

@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { artworkDerivativeKey } from './storage';
+import { composeArtwork } from './composition';
 
 export type ArtworkTheme = 'day' | 'night';
 export type ArtworkRole =
@@ -49,6 +50,7 @@ const pinSelect = {
       variants: {
         select: {
           variant: true,
+          alpha_channel: true,
           derivatives: {
             select: {
               slot_class: true,
@@ -70,6 +72,7 @@ export type ResolvedArtwork = {
   asset_id: number | null;
   version: number | null;
   variant: string | null;
+  alpha_channel?: boolean;
   variant_fallback: 'day_for_night' | 'night_for_day' | null;
   source: ArtworkSource;
   derivatives: {
@@ -87,6 +90,7 @@ export type ResolvedSet = {
   contract_version: 1;
   theme: ArtworkTheme;
   artwork_revision: string;
+  composition: ReturnType<typeof composeArtwork>;
   [role: string]: unknown;
 };
 export type DerivativeSigner = (key: string) => Promise<string>;
@@ -301,6 +305,7 @@ async function resolveRole(
       asset_id: pin.asset_id,
       version: pin.version.version_number,
       variant: variant.variant,
+      alpha_channel: variant.alpha_channel,
       variant_fallback: variantFallback,
       source: candidate.source,
       derivatives,
@@ -385,22 +390,37 @@ export async function resolveArtworkBatch(
     return result;
   };
   return Promise.all(
-    plans.map(async plan => {
-      const result: ResolvedSet = { contract_version: 1, theme, artwork_revision: revision };
+    plans.map(async (plan, index) => {
+      const result: {
+        contract_version: 1;
+        theme: ArtworkTheme;
+        artwork_revision: string;
+        [role: string]: unknown;
+      } = { contract_version: 1, theme, artwork_revision: revision };
+      const compositionRoles: Partial<
+        Record<
+          'scene' | 'foreground' | 'stamp' | 'avatar' | 'passport' | 'icon' | 'screen_art',
+          ResolvedArtwork
+        >
+      > = {};
       for (const { role, options } of plan) {
         const resolved = await resolveRole(options, byTarget, theme, cachedSign);
         if (role === 'collection_stamp') {
           const designated = resolved.source === 'collection_designated';
-          result.stamp = {
+          const stamp = {
             ...resolved,
             stamp_source: designated ? 'designated' : 'generic_fallback',
             is_designated: designated,
           };
+          result.stamp = stamp;
+          compositionRoles.stamp = stamp;
         } else {
-          result[role === 'glassware' ? 'foreground' : role] = resolved;
+          const key = role === 'glassware' ? 'foreground' : role;
+          result[key] = resolved;
+          compositionRoles[key] = resolved;
         }
       }
-      return result;
+      return { ...result, composition: composeArtwork(targets[index], theme, compositionRoles) };
     }),
   );
 }
