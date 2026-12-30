@@ -12,9 +12,20 @@ import { artworkAuthorization } from '../../src/Artwork/authorization';
 import { ArtworkStorage } from '../../src/Artwork/storage';
 import { resolveArtworkBatch } from '../../src/Artwork/resolver';
 import { artworkRouter } from '../../src/Routes/artwork';
+import adminRoutes from '../../src/Routes/admins';
 import { digest, fixture } from './ingestionFixtures';
 
-jest.mock('../../src/Firebase/firebase', () => ({ admin: {} }));
+jest.mock('../../src/Firebase/firebase', () => ({
+  admin: { auth: () => ({ verifyIdToken: async (uid: string) => ({ uid, admin: true }) }) },
+}));
+let mockPublicDb: PrismaClient;
+jest.mock('../../src/index', () => ({
+  prismaCtx: {
+    get prisma() {
+      return mockPublicDb;
+    },
+  },
+}));
 jest.setTimeout(120000);
 const live = process.env.ARTWORK_ROLE_LIVE === '1' ? describe : describe.skip;
 
@@ -24,6 +35,7 @@ live('artwork roles against disposable PostgreSQL', () => {
   let server: Server;
   let base: string;
   let dir: string;
+  const originalOwner = process.env.ADMIN_OWNER_UID;
   const objects = new Map<string, { bytes: Buffer; contentType: string }>();
   const store = {
     async put(key: string, bytes: Buffer, contentType: string) {
@@ -66,6 +78,7 @@ live('artwork roles against disposable PostgreSQL', () => {
     )
       throw new Error('Explicit disposable role-test connections required');
     runtime = new PrismaClient({ adapter: new PrismaPg({ connectionString: urls[0].toString() }) });
+    mockPublicDb = runtime;
     setup = new PrismaClient({ adapter: new PrismaPg({ connectionString: urls[2].toString() }) });
     await setup.users.createMany({
       data: ['owner', 'admin', 'outsider'].map(uid => ({
@@ -76,6 +89,7 @@ live('artwork roles against disposable PostgreSQL', () => {
       })),
     });
     await setup.admin_access_grants.create({ data: { uid: 'admin', granted_by_uid: 'owner' } });
+    process.env.ADMIN_OWNER_UID = 'owner';
     const app = express();
     app.use(
       '/admin/artwork',
@@ -89,6 +103,7 @@ live('artwork roles against disposable PostgreSQL', () => {
         ),
       ),
     );
+    app.use(adminRoutes);
     await new Promise<void>(resolve => {
       server = app.listen(0, '127.0.0.1', resolve);
     });
@@ -96,6 +111,8 @@ live('artwork roles against disposable PostgreSQL', () => {
     dir = await mkdtemp(join(tmpdir(), 'artwork-role-test-'));
   });
   afterAll(async () => {
+    if (originalOwner === undefined) delete process.env.ADMIN_OWNER_UID;
+    else process.env.ADMIN_OWNER_UID = originalOwner;
     if (server)
       await new Promise<void>((resolve, reject) => server.close(e => (e ? reject(e) : resolve())));
     if (runtime) await runtime.$disconnect();
@@ -124,6 +141,23 @@ live('artwork roles against disposable PostgreSQL', () => {
       db.$queryRaw<{ name: string }[]>`SELECT current_user::text AS name`;
     expect(await identity(runtime)).toEqual([{ name: 'beerpassport_server_runtime' }]);
     expect(await identity(admin)).toEqual([{ name: 'beerpassport_artwork_admin' }]);
+    const legacy = (uid: string, method = 'GET', path = '/admin/users') =>
+      fetch(base.replace('/admin/artwork', '') + path, {
+        method,
+        headers: { Authorization: 'Bearer ' + uid },
+      });
+    const granted = await legacy('admin');
+    expect(granted.status).toBe(200);
+    const users = await granted.json();
+    expect(users).toHaveLength(3);
+    expect(users[0]).not.toHaveProperty('email');
+    expect(users[0]).not.toHaveProperty('uid');
+    expect((await legacy('outsider')).status).toBe(403);
+    expect((await legacy('admin', 'GET', '/admin/userbyuid/owner')).status).toBe(403);
+    const owner = await legacy('owner', 'GET', '/admin/userbyuid/owner');
+    expect(owner.status).toBe(200);
+    expect(await owner.json()).toHaveProperty('email', 'owner@example.invalid');
+    expect((await legacy('admin', 'POST')).status).toBe(403);
     expect((await request('/assets', 'admin')).status).toBe(200);
     expect((await request('/assets', 'outsider')).status).toBe(403);
     expect((await request('/policies', 'admin', { sha256: 'a'.repeat(64) })).status).toBe(403);
@@ -167,5 +201,6 @@ live('artwork roles against disposable PostgreSQL', () => {
     expect(art).toMatchObject({ scene: { asset_id: ingested.assetId, source: 'global_slot' } });
     await setup.admin_access_grants.delete({ where: { uid: 'admin' } });
     expect((await request('/assets', 'admin')).status).toBe(403);
+    expect((await legacy('admin')).status).toBe(403);
   });
 });

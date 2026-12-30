@@ -1,15 +1,13 @@
 import express, { Express, Request, Response } from 'express';
 import { prismaCtx } from '../index';
 import { artworkAuthorization } from '../Artwork/authorization';
+import { verifiedArtworkAdminDb } from '../Artwork/adminDb';
 import { legacyAdminReads, blockLegacyWrites } from './legacyAdminReads';
 import { deleteUser } from '../DBclient/userclient';
 import { generateKey, generateSecretHash } from '../Middleware/apiKeys';
 const adminRoutes: Express = express();
 
-adminRoutes.use(
-  '/admin',
-  artworkAuthorization(() => prismaCtx.prisma),
-);
+adminRoutes.use('/admin', artworkAuthorization(verifiedArtworkAdminDb));
 
 adminRoutes.use('/admin', blockLegacyWrites);
 

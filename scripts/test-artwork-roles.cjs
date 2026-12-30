@@ -87,6 +87,7 @@ try {
     ...process.env,
     DATABASE_URL: url('beerpassport_server_runtime', passwords.runtime),
     DATABASE_URL_ARTWORK_ADMIN: url('beerpassport_artwork_admin', passwords.admin),
+    ARTWORK_ROLE_INVALID_URL: url('beerpassport_artwork_admin', password()),
     DATABASE_URL_ROLE_TEST_SETUP: url('postgres', passwords.postgres),
     ARTWORK_ROLE_LIVE: '1',
     ARTWORK_ROLE_TEST_RUN: tag,
@@ -105,7 +106,12 @@ try {
   process.stdout.write('Disposable runtime and artwork admin privilege verifiers passed.\n');
   run(
     process.execPath,
-    ['node_modules/jest/bin/jest.js', 'test/Artwork/roles.live.test.ts', '--runInBand'],
+    [
+      'node_modules/jest/bin/jest.js',
+      'test/Artwork/roles.live.test.ts',
+      'test/Artwork/roles.invalidCredentials.live.test.ts',
+      '--runInBand',
+    ],
     { env, stdio: 'inherit' },
   );
 } finally {
