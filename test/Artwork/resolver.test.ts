@@ -128,7 +128,7 @@ test('returns only documented placement fields', async () => {
     },
   });
   expect(JSON.stringify(results)).not.toContain('private');
-  expect(JSON.stringify(results)).not.toContain('foreground_scale');
+  expect(results[0].scene).not.toHaveProperty('placement.foreground_scale');
 });
 
 test('collection stamps remain designated or explicitly generic, independently of earned state', async () => {

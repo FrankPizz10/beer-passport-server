@@ -39,9 +39,10 @@ refreshed when expired. Master references are never returned.
 
 Authorized administrators can use
 `GET /admin/artwork/resolution?targetType=beer&targetId=1&role=scene&theme=night`
-for the same published resolution and explanations. The existing draft
-preview and publication workflows remain separate. Rendering specifications
-and composition previews belong to D6B.
+for the same published resolution and explanations. The additive
+[composition contract](artwork-composition.md) provides shared surface
+specifications and effective placement. Draft preview and publication remain
+separate workflows.
 
 The runtime provisioning SQL grants read-only access to resolution metadata.
 Apply and verify it through the existing approved deployment process after
