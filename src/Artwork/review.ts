@@ -98,7 +98,7 @@ function parseDocument(document: string): Document {
       !/^[a-f0-9]{64}$/.test(rule.sha256) ||
       !text(rule.sourceId, 256) ||
       !text(rule.slot, 64) ||
-      !/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)?$/.test(rule.slot) ||
+      !/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,2}$/.test(rule.slot) ||
       !slot ||
       slot.role !== a.role ||
       !Number.isSafeInteger(slot.width) ||
@@ -366,7 +366,14 @@ async function verify(v: Snapshot, store: ArtworkStorage) {
         der.byte_size < 1 ||
         !/^[a-f0-9]{64}$/.test(der.sha256) ||
         der.storage_ref !==
-          artworkDerivativeKey(v.asset_id, v.id, name, rule.slot.replace('.', '_'), w, der.sha256)
+          artworkDerivativeKey(
+            v.asset_id,
+            v.id,
+            name,
+            rule.slot.split('.').join('_'),
+            w,
+            der.sha256,
+          )
       )
         return invalid('Derivative reference mismatch.');
       await inspect(der.storage_ref, der.sha256, w, h, null, der.byte_size, 'png');
@@ -577,7 +584,7 @@ export async function assignmentPreview(
         a.asset_id,
         a.version_id,
         d.variant.variant,
-        d.slot_class.replace('.', '_'),
+        d.slot_class.split('.').join('_'),
         d.width,
         d.sha256,
       )

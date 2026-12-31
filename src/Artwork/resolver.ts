@@ -266,7 +266,7 @@ async function resolveRole(
                 pin.asset_id,
                 pin.version_id,
                 v.variant,
-                d.slot_class.replace('.', '_'),
+                d.slot_class.split('.').join('_'),
                 d.width,
                 d.sha256,
               )

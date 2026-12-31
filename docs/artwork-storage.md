@@ -1,63 +1,138 @@
 # Local artwork storage (D5a)
 
 The artwork store is separate from legacy beer photograph storage and from
-the shared API/PostgreSQL Compose project. Nothing starts or uses it
-automatically. All objects are private. The application may issue a short
-lived GET URL for an authorized derivative; it cannot sign master URLs.
-Authorization and publication checks belong to the future caller. This
-foundation does not publish assets or provide routes.
+the shared API/PostgreSQL Compose project. Nothing starts it automatically.
+All objects are private. The review and resolver routes authorize derivative
+delivery. The adapter can sign short-lived derivative GET and HEAD requests
+and cannot sign master URLs.
 
-## Start and stop locally
+## Isolated P1 integration
 
-Use Docker Compose with `--wait` support. First inspect
-`docker compose -f docker-compose.artwork.yml ps` and confirm that the
-project is yours to start or stop. Do not stop a borrowed instance.
-The project is named `beerpassport-artwork-local`; its named volume survives
-stopping or removing the container. Port 19000 binds to 127.0.0.1 only.
-The console is disabled. Choose a different free port with
-`ARTWORK_STORAGE_PORT` if needed.
+The foreground runner creates a unique Compose project with PostgreSQL and
+RustFS, applies canonical Prisma migrations and the runtime and artwork role
+scripts, verifies privileges, and starts a local Firebase Auth Emulator and
+the compiled Server. It creates synthetic accounts, a catalog target and
+earned progress, and pins generated Day/Night policies. It never connects to
+the shared database or legacy beverage storage. No AWS credentials are needed.
 
-In a local shell, set dedicated development credentials. Keep the same
-values for subsequent starts of this volume; do not commit them or put them
-in logs. Use your approved local secret management method to retain them.
+Prerequisites are Docker with Compose `extends` and `--wait`, the Server's
+pinned Node/npm and installed dependencies, Firebase CLI on PATH, and Google
+Chrome for the headless CORS probe. The optional Admin launcher needs the
+Admin checkout's installed dependencies and pinned runtime. For iOS use
+Xcode's `simctl` and an owned booted simulator. Inspect existing services first.
+The hub's listener checks do not establish ownership.
 
-```bash
-export ARTWORK_STORAGE_ACCESS_KEY="$(openssl rand -hex 12)"
-export ARTWORK_STORAGE_SECRET_KEY="$(openssl rand -hex 24)"
-export ARTWORK_STORAGE_MODE=local
-export ARTWORK_STORAGE_BUCKET=beerpassport-artwork-local
-export ARTWORK_STORAGE_REGION=us-east-1
-export ARTWORK_STORAGE_PORT=19000
-export ARTWORK_STORAGE_ENDPOINT="http://127.0.0.1:$ARTWORK_STORAGE_PORT"
-export ARTWORK_STORAGE_SIGNING_ENDPOINT="$ARTWORK_STORAGE_ENDPOINT"
-export ARTWORK_STORAGE_CORS_ORIGIN=http://localhost:3001
-docker compose -f docker-compose.artwork.yml up -d --wait
-# From the hub: use the pinned server runtime (or run npm run build locally).
+From the hub checkout, set `BP_SERVER_ROOT` and `BP_ADMIN_ROOT` for
+non-default checkouts. Run the synthetic acceptance pass with
+
+```sh
+./bp status
+./bp doctor
+./bp services
+./bp runtime server
 ./bp exec server -- npm run build
-./bp exec server -- node dist/src/Artwork/initStorage.js
+./bp exec server -- node scripts/artwork-local.cjs verify
+./bp exec server -- node scripts/test-artwork-storage.cjs
+./bp exec server -- node scripts/test-artwork-ingestion.cjs
+./bp exec server -- node scripts/test-artwork-roles.cjs
+./bp check server
 ```
 
-For an API running inside the artwork Compose network, set
-`ARTWORK_STORAGE_ENDPOINT=http://artwork-storage:9000` and retain the
-client-reachable signing endpoint. The shared API is on a different network;
-connecting it requires an explicit ownership and network integration decision.
-Sign with the exact client host, port and scheme; never rewrite a signed URL.
-For a physical device, a separately reviewed reachable endpoint and transport
-policy are required; the local signer currently accepts loopback only.
+For interactive Admin verification, choose a synthetic password of at least
+12 characters through a hidden shell prompt and start a fresh stack.
 
-Stop only the instance you started:
-
-```bash
-docker compose -f docker-compose.artwork.yml stop
+```sh
+./bp runtime admin
+read -s 'BP_ARTWORK_TEST_PASSWORD?Local synthetic password: '
+export BP_ARTWORK_TEST_PASSWORD
+BP_ARTWORK_ADMIN_ORIGIN=http://127.0.0.1:13002 \
+BP_ARTWORK_ADMIN_ROOT="$BP_ADMIN_ROOT" \
+  ./bp exec server -- node scripts/artwork-local.cjs serve
+unset BP_ARTWORK_TEST_PASSWORD
 ```
 
-Do not use `down --volumes` for the development project. The test harness
-instead creates a unique disposable project, checks that its resources do not
-already exist, and removes only that project's resources after testing.
-The hub's `bp` does not yet manage artwork storage. A follow-up should add
-an artwork lease with container, project, port and volume identity checks,
-borrowed service preservation and owned-only shutdown before integrating it
-into `bp up/down`. Do not add it to `bp up shared` without that work.
+Export `BP_ADMIN_ROOT` as the absolute Admin checkout path before running the
+example. The runner starts the read-only Admin API and web app when
+`BP_ARTWORK_ADMIN_ROOT` is set. Open the printed Admin origin and sign in
+as `owner@artwork.test`, `admin@artwork.test` or `user@artwork.test` with the
+password entered above. The owner can mutate artwork; the granted admin can
+inspect and preview. Other Admin screens may lack privileges. For automated
+browser verification, use `verify` with `BP_ARTWORK_BROWSER_VERIFY=1` and
+`BP_ARTWORK_ADMIN_ROOT` set. This checks both roles on hero and global scene
+previews and saves screenshots in the private state directory.
+
+Defaults are PostgreSQL 55432, API 3300, Auth 9199, RustFS 19002, Firebase hub
+14400, logging 14500, and the browser probe 13001. Override them before
+creating a stack using `BP_ARTWORK_PG_PORT`, `BP_ARTWORK_API_PORT`,
+`BP_ARTWORK_AUTH_PORT`, `ARTWORK_STORAGE_PORT`, `BP_ARTWORK_HUB_PORT`,
+`BP_ARTWORK_LOG_PORT` and `BP_ARTWORK_BROWSER_PORT`. Ports must be distinct
+and free. The default Admin origin is `http://127.0.0.1:3001`. Override the
+Admin API port with `BP_ARTWORK_ADMIN_API_PORT` and hub location with
+`BP_HUB_ROOT` if needed. The host API uses the loopback storage endpoint.
+An API inside the artwork Compose network can use
+`http://artwork-storage:9000` for `ARTWORK_STORAGE_ENDPOINT` while
+retaining the client-reachable `ARTWORK_STORAGE_SIGNING_ENDPOINT`. Do not
+rewrite signed URLs.
+
+## Ownership, credentials and recovery
+
+The runner creates a private, owned temporary directory and records only
+noncredential metadata and synthetic fixtures in it. Database and storage
+credentials are generated per run and passed to the processes that need them.
+The synthetic login password is generated for `verify` or supplied through
+the environment for `serve`. No credentials are saved to the runner state.
+Role passwords are converted to SCRAM verifiers before SQL execution.
+Docker retains container environment values while containers exist. The
+runner removes its verified containers on shutdown and retains named volumes
+and the private metadata directory. The local database retains password hashes.
+The optional browser probes use temporary profiles and remove their own profiles
+after exit. Chrome receives a restricted environment without runner credentials.
+Treat local logs and retained resources as private.
+
+Press Ctrl-C in the runner terminal to stop its children and verified containers.
+The runner checks recorded container identities before shutdown and preserves
+resources when identities are uncertain. It does not remove volumes. There is
+no resume operation because credentials are ephemeral. Start a fresh stack
+for recovery. If startup or shutdown was interrupted, inspect the printed
+project and container identities before taking any action. Preserve unknown
+resources and borrowed services. Never run `down --volumes` or point this
+workflow at shared or production databases. The hub's `bp up shared` migrates
+and seeds a shared database and is outside this workflow.
+
+The ingestion harness invokes `test-artwork-ingestion-interrupt.cjs` as a
+guarded child with its disposable database and storage. It refuses a
+standalone invocation. The existing harnesses allocate and remove only their
+uniquely owned disposable resources.
+
+For bounded iOS network proof, inspect simulator ownership and select only
+a booted simulator you started or have permission to use. Set the UDID
+before starting a fresh verification stack. The runner downloads the
+resolver's unchanged signed URL with `simctl spawn` and verifies SHA-256:
+
+```sh
+xcrun simctl list devices booted
+BP_ARTWORK_IOS_UDID="$OWNED_UDID" ./bp exec server -- node scripts/artwork-local.cjs verify
+```
+
+This proves network delivery, and native rendering remains P6 work. The
+standard mobile launcher expects the shared API/auth ports and project, so it
+cannot be used unchanged for this isolated demo project. Preserve existing
+simulators and shared services.
+
+The runner verifies private masters, signed GET and separately signed HEAD,
+metadata and byte hashes, draft isolation, permissions, publication,
+withdrawal, rollback, concurrent publication, expiry and refresh, storage
+restart and outage recovery, and unchanged earned progress. It checks the
+configured Admin CORS origin and runs a headless browser fetch on a separate
+explicitly allowed origin. Signed HEAD requires a HEAD signature.
+
+If a port is occupied, inspect its owner and select another port for a
+**new** stack. If Docker is unavailable, verify the active Docker context and
+permissions. If the Firebase CLI fails, check it under the pinned Node
+runtime. A failed initial migration or incomplete state must be inspected
+before recovery. Do not adopt unknown services. For an interrupted run,
+inspect the recorded project and container IDs before stopping anything.
+The retained state and volumes are never automatically deleted.
 
 ## Adapter contract
 
@@ -80,8 +155,8 @@ caller-supplied reference check. The caller must hold its reference/cleanup
 lock through deletion; the adapter cannot establish database ownership.
 Referenced or published objects must be retained for rollback.
 
-Local initialization creates a private bucket if absent and sets a single
-explicit CORS origin for GET/HEAD. No public bucket policy is installed.
+Local initialization creates a private bucket if absent and sets explicit loopback
+CORS origins for GET/HEAD. No public bucket policy is installed.
 Derivative URLs expire in at most one hour. A URL grants access to anyone
 holding it until expiry; only authorized callers may request one. Masters
 remain accessible only through authenticated storage operations. The adapter

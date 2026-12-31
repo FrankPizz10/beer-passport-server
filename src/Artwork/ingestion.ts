@@ -373,7 +373,7 @@ export class ArtworkIngestion {
             assetId,
             versionId,
             p.name,
-            p.slot.replace('.', '_'),
+            p.slot.split('.').join('_'),
             d.width,
             d.sha256,
           ),
@@ -483,7 +483,7 @@ export class ArtworkIngestion {
       if (
         !slot ||
         slot.role !== approved.role ||
-        !/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)?$/.test(rule.slot) ||
+        !/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,2}$/.test(rule.slot) ||
         rule.slot.length > 64 ||
         !Number.isSafeInteger(slot.width) ||
         !Number.isSafeInteger(slot.height) ||
@@ -612,7 +612,7 @@ export class ArtworkIngestion {
                             asset.id,
                             v.id,
                             p.name,
-                            p.slot.replace('.', '_'),
+                            p.slot.split('.').join('_'),
                             d.width,
                             d.sha256,
                           ),
@@ -693,7 +693,7 @@ export class ArtworkIngestion {
                     asset.id,
                     version.id,
                     p.name,
-                    p.slot.replace('.', '_'),
+                    p.slot.split('.').join('_'),
                     d.width,
                     d.sha256,
                   ),

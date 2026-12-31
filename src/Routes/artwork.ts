@@ -358,7 +358,7 @@ export function artworkRouter(
           v.asset_id,
           v.id,
           d.variant.variant,
-          d.slot_class.replace('.', '_'),
+          d.slot_class.split('.').join('_'),
           d.width,
           d.sha256,
         )
