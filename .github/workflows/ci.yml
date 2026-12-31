@@ -179,6 +179,7 @@ jobs:
           else
             echo "No changed TypeScript files to lint."
           fi
+      - run: node --test scripts/local-build-provenance.test.cjs
       - run: npm run build
       - name: Tests
         run: npm test -- --runInBand
