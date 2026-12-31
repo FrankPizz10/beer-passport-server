@@ -9,6 +9,7 @@ const { PrismaClient } = require('@prisma/client');
 const { PrismaPg } = require('@prisma/adapter-pg');
 const { Client } = require('pg');
 const sharp = require('sharp');
+const { startupCandidates } = require('./artwork-startup-recovery.cjs');
 const root = path.resolve(__dirname, '..');
 const hex = n => randomBytes(n).toString('hex');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -229,9 +230,27 @@ async function setup() {
     ARTWORK_STORAGE_SECRET_KEY: credentials.secret,
   };
   if (resources().some(r => r.length)) throw new Error('Project collision');
-  compose('up', '-d', '--no-recreate', '--wait', '--wait-timeout', '120');
-  const actual = ids();
-  if (actual.length !== 2) throw new Error('Unexpected container identities');
+  let actual;
+  try {
+    compose('up', '-d', '--no-recreate', '--wait', '--wait-timeout', '120');
+    actual = ids();
+    if (actual.length !== 2) throw new Error('Unexpected container identities');
+  } catch (error) {
+    // Compose may have created resources before returning an error. Labels and
+    // names are useful for inspection, but cannot establish ownership.
+    try {
+      state.startupRecovery = startupCandidates(state.project, resources());
+    } catch {
+      state.startupRecovery = { ownership: 'unverified', inspection: 'unavailable' };
+    }
+    try {
+      save();
+    } catch {
+      console.error('Could not save startup diagnostics.');
+    }
+    console.error('Startup resources preserved for inspection. Project: ' + state.project);
+    throw error;
+  }
   state.containerIds = actual;
   owned = true;
   save();

@@ -93,11 +93,39 @@ Press Ctrl-C in the runner terminal to stop its children and verified containers
 The runner checks recorded container identities before shutdown and preserves
 resources when identities are uncertain. It does not remove volumes. There is
 no resume operation because credentials are ephemeral. Start a fresh stack
-for recovery. If startup or shutdown was interrupted, inspect the printed
-project and container identities before taking any action. Preserve unknown
-resources and borrowed services. Never run `down --volumes` or point this
+for recovery once any conflicting resources have been accounted for.
+
+Compose can create resources before failing. On a startup failure the runner
+attempts to save a sanitized `startupRecovery` snapshot in `state.json`.
+Its IDs and names are unverified candidates only. If inspection or saving
+failed, use the project name printed on stderr and the private state directory
+printed by the runner. Inspect without dumping container environments:
+
+```sh
+# Set PROJECT to the exact bp-artwork-p1-… name from the failed run.
+docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --format '{{.ID}} {{.Names}} {{.Status}}'
+docker volume ls --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Name}}'
+docker network ls --filter "label=com.docker.compose.project=$PROJECT" --format '{{.ID}} {{.Name}}'
+```
+
+Compare the state, project, creation times, service labels and container IDs
+with the actual failed run and confirm ownership with the resource owner.
+Labels and matching names alone do not establish ownership. Stop only
+positively identified owned containers with the owner's authorization.
+Preserve uncertain resources and borrowed services. Keep volumes and arrange
+any eventual removal separately with their owner. An abrupt process exit can
+leave no snapshot, and retained containers can still contain local credentials
+in their configuration. Do not publish inspection output containing environment
+values. Never run `down --volumes` or point this
 workflow at shared or production databases. The hub's `bp up shared` migrates
 and seeds a shared database and is outside this workflow.
+
+For recovery of an owned local stack, retain the database and artwork volume
+together. A consistent backup must include database references, revision and
+audit history, and the corresponding object bytes and metadata. Verify hashes
+and references after restoration in an isolated environment. Report orphan
+candidates for review and preserve referenced objects. The runner does not
+restore backups or resume an interrupted stack automatically.
 
 The ingestion harness invokes `test-artwork-ingestion-interrupt.cjs` as a
 guarded child with its disposable database and storage. It refuses a
