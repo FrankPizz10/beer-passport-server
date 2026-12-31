@@ -512,7 +512,7 @@ live('owned PostgreSQL and RustFS ingestion', () => {
       .png()
       .toBuffer();
     const sha256 = digest(bytes);
-    f.approved.variants.day!.sha256 = sha256;
+    f.approved.variants.day.sha256 = sha256;
     const entry = {
       ...f.entry,
       sha256,
@@ -654,7 +654,9 @@ live('owned PostgreSQL and RustFS ingestion', () => {
       { day: { entry, bytes }, night: { entry: { ...entry, variant_theme: 'night' }, bytes } },
       'tester',
     );
-    expect(await sharp(result.previews.day!).metadata()).toMatchObject({ width: 256, height: 256 });
+    const preview = result.previews.day;
+    if (!preview) throw new Error('Expected Day preview');
+    expect(await sharp(preview).metadata()).toMatchObject({ width: 256, height: 256 });
     const version = await db.artwork_versions.findUniqueOrThrow({
       where: { id: result.versionId },
       include: { variants: { include: { derivatives: true } } },

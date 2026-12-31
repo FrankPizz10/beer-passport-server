@@ -58,7 +58,7 @@ test('rejects corrupt decoded pixels, oversized bytes and wrong approved slot as
     Buffer.alloc(16 * 1024 * 1024 + 1),
   ]) {
     const sha256 = digest(bytes);
-    f.approved.variants.day!.sha256 = sha256;
+    f.approved.variants.day.sha256 = sha256;
     const entry = { ...f.entry, sha256, asset_id: `sha256:${sha256}`, byte_size: bytes.length };
     await expect(
       service(f.policy).ingest(f.identity, { day: { entry, bytes } }, 'tester'),
@@ -67,7 +67,7 @@ test('rejects corrupt decoded pixels, oversized bytes and wrong approved slot as
   const g = await fixture();
   const jpeg = await sharp(g.bytes).jpeg().toBuffer();
   const hash = digest(jpeg);
-  g.approved.variants.day!.sha256 = hash;
+  g.approved.variants.day.sha256 = hash;
   const entry = {
     ...g.entry,
     sha256: hash,
@@ -95,7 +95,7 @@ test('rejects excessive dimensions even when the encoded file is small', async (
     .png()
     .toBuffer();
   const sha256 = digest(bytes);
-  f.approved.variants.day!.sha256 = sha256;
+  f.approved.variants.day.sha256 = sha256;
   const entry = {
     ...f.entry,
     sha256,

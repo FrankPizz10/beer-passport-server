@@ -54,9 +54,24 @@ test('keys reject traversal, invalid hashes and master signing', async () => {
   expect(() => artworkMasterKey(1, 2, 'day', 'bad')).toThrow();
   const master = artworkMasterKey(1, 2, 'day', SHA);
   await expect(storage.signDerivative(master, 30)).rejects.toThrow('Master');
+  await expect(storage.signDerivativeHead(master, 30)).rejects.toThrow('Master');
   await expect(storage.put(master, Buffer.from('wrong'), 'image/png')).rejects.toThrow('hash');
   await expect(
     storage.signDerivative(artworkDerivativeKey(1, 2, 'day', 'card', 256, SHA), 3601),
   ).rejects.toThrow();
   await expect(storage.head('../other')).rejects.toThrow('key');
+});
+
+test('local CORS accepts only a bounded set of explicit loopback origins', async () => {
+  const storage = new ArtworkStorage(artworkStorageConfig(env));
+  for (const origins of [
+    [],
+    ['http://127.0.0.1:3001', 'http://127.0.0.1:3001'],
+    ['http://127.0.0.1:3001', 'https://example.invalid'],
+    ['http://localhost:3001/path'],
+    ['http://user@localhost:3001'],
+    ['*'],
+  ]) {
+    await expect(storage.initializeLocalBucket(origins)).rejects.toThrow();
+  }
 });

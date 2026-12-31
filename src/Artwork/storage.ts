@@ -256,13 +256,23 @@ export class ArtworkStorage {
   // Call only after the application has authorized access to this derivative.
   // Masters never receive delivery URLs; bucket access remains private.
   async signDerivative(key: string, expiresIn: number): Promise<string> {
+    return this._signDerivative(key, expiresIn, false);
+  }
+
+  async signDerivativeHead(key: string, expiresIn: number): Promise<string> {
+    return this._signDerivative(key, expiresIn, true);
+  }
+
+  private async _signDerivative(key: string, expiresIn: number, head: boolean): Promise<string> {
     if (parseKey(key).kind !== 'derivative') throw new Error('Master URLs cannot be signed');
     if (!Number.isInteger(expiresIn) || expiresIn < 1 || expiresIn > 3600) {
       throw new Error('Invalid artwork URL lifetime');
     }
     return getSignedUrl(
       this._signer,
-      new GetObjectCommand({ Bucket: this._config.bucket, Key: key }),
+      head
+        ? new HeadObjectCommand({ Bucket: this._config.bucket, Key: key })
+        : new GetObjectCommand({ Bucket: this._config.bucket, Key: key }),
       { expiresIn },
     );
   }
@@ -275,15 +285,20 @@ export class ArtworkStorage {
   }
 
   // Local bootstrap only. Never creates or changes AWS resources.
-  async initializeLocalBucket(allowedOrigin: string): Promise<void> {
+  async initializeLocalBucket(allowedOrigin: string | string[]): Promise<void> {
     if (this._config.mode !== 'local') throw new Error('Bucket initialization is local only');
-    const origin = new URL(allowedOrigin);
-    if (
-      origin.protocol !== 'http:' ||
-      !['localhost', '127.0.0.1'].includes(origin.hostname) ||
-      origin.origin !== allowedOrigin
-    )
-      throw new Error('Invalid local CORS origin');
+    const origins = Array.isArray(allowedOrigin) ? allowedOrigin : [allowedOrigin];
+    if (!origins.length || origins.length > 4 || new Set(origins).size !== origins.length)
+      throw new Error('Invalid local CORS origins');
+    for (const value of origins) {
+      const origin = new URL(value);
+      if (
+        origin.protocol !== 'http:' ||
+        !['localhost', '127.0.0.1'].includes(origin.hostname) ||
+        origin.origin !== value
+      )
+        throw new Error('Invalid local CORS origin');
+    }
     try {
       await this._client.send(new HeadBucketCommand({ Bucket: this._config.bucket }));
     } catch (error) {
@@ -297,7 +312,7 @@ export class ArtworkStorage {
         CORSConfiguration: {
           CORSRules: [
             {
-              AllowedOrigins: [allowedOrigin],
+              AllowedOrigins: origins,
               AllowedMethods: ['GET', 'HEAD'],
               AllowedHeaders: ['*'],
               MaxAgeSeconds: 300,

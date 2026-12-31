@@ -212,9 +212,11 @@ describeLive('artwork foundation (live)', () => {
       });
     const draftA = await mkDraft(one);
     const draftB = await mkDraft(two);
-    const revisionBefore = (await prisma.artwork_revision.findUnique({
-      where: { id: 1 },
-    }))!.revision;
+    const revisionBefore = (
+      await prisma.artwork_revision.findUniqueOrThrow({
+        where: { id: 1 },
+      })
+    ).revision;
 
     const results = await Promise.allSettled([
       publishAssignment(prisma, draftA.id, 'test'),
@@ -231,9 +233,11 @@ describeLive('artwork foundation (live)', () => {
     });
     expect(published).toHaveLength(1);
     // Revision incremented exactly once; audit only for the winner.
-    const revisionAfter = (await prisma.artwork_revision.findUnique({
-      where: { id: 1 },
-    }))!.revision;
+    const revisionAfter = (
+      await prisma.artwork_revision.findUniqueOrThrow({
+        where: { id: 1 },
+      })
+    ).revision;
     expect(revisionAfter - revisionBefore).toBe(BigInt(1));
     const events = await prisma.artwork_assignment_events.findMany({
       where: { assignment_id: { in: [draftA.id, draftB.id] } },
@@ -283,18 +287,18 @@ describeLive('artwork foundation (live)', () => {
       publishAssignment(prisma, draft.id, 'test'),
       retireVersion(prisma, version.id),
     ]);
-    const finalVersion = await prisma.artwork_versions.findUnique({
+    const finalVersion = await prisma.artwork_versions.findUniqueOrThrow({
       where: { id: version.id },
     });
-    const finalAssignment = await prisma.artwork_assignments.findUnique({
+    const finalAssignment = await prisma.artwork_assignments.findUniqueOrThrow({
       where: { id: draft.id },
     });
     // Either publication won (pin published, version then retired and
     // still resolving) or retirement won (publication refused).
-    if (finalAssignment!.status === 'published') {
-      expect(finalVersion!.status).toBe('retired');
+    if (finalAssignment.status === 'published') {
+      expect(finalVersion.status).toBe('retired');
     } else {
-      expect(finalAssignment!.status).toBe('draft');
+      expect(finalAssignment.status).toBe('draft');
       expect(results.some(r => r.status === 'rejected')).toBe(true);
     }
   });
@@ -326,10 +330,10 @@ describeLive('artwork foundation (live)', () => {
     await unretireVersion(prisma, first.version.id);
     const result = await rollbackToAssignment(prisma, draftA.id, 'test');
     expect(result.assignmentId).toBe(draftA.id);
-    const current = await prisma.artwork_assignments.findFirst({
+    const current = await prisma.artwork_assignments.findFirstOrThrow({
       where: { beer_id: beerId, role: 'scene', status: 'published' },
     });
-    expect(current!.id).toBe(draftA.id);
+    expect(current.id).toBe(draftA.id);
   });
 
   test('forced deadlock aborts cleanly with conflict, no partial audit', async () => {
@@ -395,19 +399,19 @@ describeLive('artwork foundation (live)', () => {
     await publishAssignment(prisma, draft.id, 'test');
     await retireAssignment(prisma, draft.id, 'test');
 
-    const badge = await prisma.user_badges.findFirst({
+    const badge = await prisma.user_badges.findFirstOrThrow({
       where: { user_id: user.id, collection_id: collectionId },
     });
-    expect(badge!.earned).toBe(true);
-    expect(badge!.progress).toBe(1);
+    expect(badge.earned).toBe(true);
+    expect(badge.progress).toBe(1);
     const membership = await prisma.collection_beers.findFirst({
       where: { collection_id: collectionId, beer_id: beerId },
     });
     expect(membership).not.toBeNull();
-    const imageAfter = await prisma.beverage_images.findUnique({
+    const imageAfter = await prisma.beverage_images.findUniqueOrThrow({
       where: { id: image.id },
     });
-    expect(imageAfter!.status).toBe('approved');
+    expect(imageAfter.status).toBe('approved');
   });
 
   test('curated avatars use typed published pins and nullable profile selections', async () => {

@@ -1,0 +1,24 @@
+# Start only through scripts/artwork-local.cjs. Each run uses its own project.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: beerpassport
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${BP_ARTWORK_PG_PASSWORD:?Required}
+    ports:
+      - '127.0.0.1:${BP_ARTWORK_PG_PORT:-55432}:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'beerpassport']
+      interval: 2s
+      timeout: 3s
+      retries: 60
+  artwork-storage:
+    extends:
+      file: docker-compose.artwork.yml
+      service: artwork-storage
+volumes:
+  postgres-data:
+  artwork-data:
