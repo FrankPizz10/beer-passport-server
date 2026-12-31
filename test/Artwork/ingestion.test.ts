@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { PrismaClient } from '@prisma/client';
-import { ArtworkIngestion, ArtworkObjectStore } from '../../src/Artwork/ingestion';
+import { ArtworkIngestion, ArtworkObjectStore, avatarFitSize } from '../../src/Artwork/ingestion';
 import { digest, fixture } from './ingestionFixtures';
 
 const neverStore: ArtworkObjectStore = {
@@ -16,6 +16,13 @@ const neverStore: ArtworkObjectStore = {
 };
 const service = (policy: Awaited<ReturnType<typeof fixture>>['policy']) =>
   new ArtworkIngestion({} as PrismaClient, neverStore, policy);
+
+test('avatar fitting scales the master radius to the safe circle at each output size', () => {
+  expect(avatarFitSize(96, 472.155)).toBe(72);
+  expect(avatarFitSize(192, 472.155)).toBe(155);
+  expect(avatarFitSize(288, 472.155)).toBe(238);
+  expect(avatarFitSize(96, 300)).toBe(96);
+});
 
 test('rejects unapproved identities, unsafe paths, provenance and manifest mismatches before storage', async () => {
   const f = await fixture();

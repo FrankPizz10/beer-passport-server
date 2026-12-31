@@ -119,6 +119,14 @@ const image = (bytes: Buffer) =>
 const mime = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const;
 type ImageFormat = keyof typeof mime;
 
+// Scale the 1024px master around its center, allowing for resampling edges.
+export function avatarFitSize(width: number, masterRadius: number): number {
+  return Math.max(
+    1,
+    Math.min(width, Math.floor((1024 * Math.max(0, width * 0.4 - 5)) / masterRadius)),
+  );
+}
+
 // Measure the outer corners of every nontransparent pixel, in source pixels.
 function radius(data: Buffer, width: number, height: number): number {
   let r2 = 0;
@@ -207,10 +215,7 @@ async function prepare(
       if (role === 'avatar') {
         if (width !== height) fail('avatar slot must be square');
         // Fit around the canvas center, with room for the resampling filter.
-        const size = Math.max(
-          1,
-          Math.min(width, Math.floor((((1024 * Math.max(0, width * 0.4 - 3)) / r) * width) / 1024)),
-        );
+        const size = avatarFitSize(width, r);
         const fitted = await image(bytes).resize(size, size, { fit: 'fill' }).png().toBuffer();
         const offset = Math.floor((width - size) / 2);
         pipeline = sharp({
