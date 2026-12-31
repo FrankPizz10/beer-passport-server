@@ -21,6 +21,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        VCS_REF: ${VCS_REF:-}
+        BP_BUILD_DIRTY: ${BP_BUILD_DIRTY:-}
+        BP_BUILD_FINGERPRINT: ${BP_BUILD_FINGERPRINT:-}
     ports:
       - "127.0.0.1:3000:3000"
     environment:

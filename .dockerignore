@@ -13,3 +13,9 @@ test
 *.md
 Dockerfile
 .dockerignore
+# Apply secret and artifact exclusions inside copied directories too.
+**/.env
+**/.env.*
+**/.git
+**/node_modules
+**/*.md

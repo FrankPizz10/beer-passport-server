@@ -9,7 +9,11 @@ RUN npm install --global npm@10.9.4
 
 # Record the exact reviewed commit in the published OCI image metadata.
 ARG VCS_REF
-LABEL org.opencontainers.image.revision="${VCS_REF}"
+ARG BP_BUILD_DIRTY
+ARG BP_BUILD_FINGERPRINT
+LABEL org.opencontainers.image.revision="${VCS_REF}" \
+      com.beerpassport.build.dirty="${BP_BUILD_DIRTY}" \
+      com.beerpassport.build.fingerprint="${BP_BUILD_FINGERPRINT}"
 
 # The /app directory should act as the main application directory
 WORKDIR /beer-passport-server
