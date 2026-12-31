@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { artworkDerivativeKey } from './storage';
-import { composeArtwork } from './composition';
+import { composeArtwork, validPlacement } from './composition';
 
 export type ArtworkTheme = 'day' | 'night';
 export type ArtworkRole =
@@ -189,9 +189,14 @@ function pinKey(role: string, target: Partial<Record<(typeof TARGET_COLUMNS)[num
 
 // Placement is reviewer-supplied JSON. Return only documented values so an
 // arbitrary metadata field can never leak into public catalog responses.
-function publicPlacement(value: Prisma.JsonValue): Prisma.JsonObject {
+function publicPlacement(value: Prisma.JsonValue, role: string): Prisma.JsonObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const out: Prisma.JsonObject = {};
+  if (
+    role === 'scene' &&
+    validPlacement({ foreground_preference: value.foreground_preference }, 'scene')
+  )
+    out.foreground_preference = value.foreground_preference;
   const focal = value.focal_point;
   if (
     focal &&
@@ -207,7 +212,7 @@ function publicPlacement(value: Prisma.JsonValue): Prisma.JsonObject {
     out.focal_point = { x: focal.x, y: focal.y };
   if (
     typeof value.foreground_anchor === 'string' &&
-    ['bottom_left', 'bottom_center', 'center'].includes(value.foreground_anchor)
+    ['bottom_left', 'bottom_center', 'bottom_right', 'center'].includes(value.foreground_anchor)
   )
     out.foreground_anchor = value.foreground_anchor;
   if (
@@ -309,7 +314,7 @@ async function resolveRole(
       variant_fallback: variantFallback,
       source: candidate.source,
       derivatives,
-      placement: publicPlacement(pin.placement),
+      placement: publicPlacement(pin.placement, pin.role),
       explanation: [
         ...skipped,
         candidate.source + ' is the winning published assignment.',
