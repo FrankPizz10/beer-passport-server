@@ -322,7 +322,8 @@ async function verify(v: Snapshot, store: ArtworkStorage) {
   };
   for (const name of required) {
     const x = v.variants.find(z => z.variant === name);
-    const rule = a.variants[name]!;
+    const rule = a.variants[name];
+    if (!rule) return invalid('Incomplete variant coverage.');
     if (
       !x ||
       x.master_sha256 !== rule.sha256 ||
@@ -492,7 +493,7 @@ export async function changeRetirement(
   }
   const before = await snapshot(db, id);
   if (restore && !store) return invalid('Storage required for restoration.');
-  const v = restore ? await checked(db, store!, id) : before;
+  const v = restore && store ? await checked(db, store, id) : before;
   return runTransaction(db, async tx => {
     await lockRows(tx, [v.asset_id], [id], []);
     await unchanged(tx, v);

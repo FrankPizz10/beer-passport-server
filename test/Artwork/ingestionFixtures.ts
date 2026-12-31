@@ -37,13 +37,13 @@ export async function fixture(identity = 'synthetic-scene', color = '#224466') {
     status: 'approved',
     notes: null,
   };
-  const approved: ApprovedArtwork = {
+  const approved = {
     identity,
     title: 'Synthetic scene',
     role: 'scene',
     provenance: { kind: 'owner_confirmed', sourceId: 'synthetic-package', sourceUrl: null },
     variants: { day: { sha256, sourceId: 'synthetic-source', slot: 'home.hero' } },
-  };
+  } satisfies ApprovedArtwork;
   const policy: ArtworkIngestionPolicy = {
     approved: new Map([[identity, approved]]),
     slots: new Map([

@@ -460,7 +460,8 @@ export class ArtworkIngestion {
     // Snapshot the entire submission before yielding to native processing.
     const inputs = names.map(name => {
       const item = submissions[name];
-      const rule = approved.variants[name]!;
+      const rule = approved.variants[name];
+      if (!rule) return fail('incomplete variant set');
       if (!item || !Buffer.isBuffer(item.bytes) || item.bytes.length > limits.bytes)
         return fail('invalid submission');
       const entry = structuredClone(item.entry);
