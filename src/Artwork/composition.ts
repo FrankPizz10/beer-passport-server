@@ -3,15 +3,23 @@ import type { ArtworkRole, ArtworkTarget, ArtworkTheme, ResolvedArtwork } from '
 // Version independently of the D6A resolution envelope. Numeric layout values
 // from the mapping contract remain provisional until Frank calibrates them.
 export const COMPOSITION_VERSION = 1 as const;
-export type Anchor = 'bottom_left' | 'bottom_center' | 'center';
+export type Anchor = 'bottom_left' | 'bottom_center' | 'bottom_right' | 'center';
+export type SceneForegroundPreference = {
+  anchor: 'bottom_left' | 'bottom_center' | 'bottom_right';
+  height_fraction: number;
+  inset_x_fraction: number;
+  inset_y_fraction: number;
+};
 export type Matte = 'none' | 'day_card' | 'night_card';
 export type Placement = {
   focal_point?: { x: number; y: number };
+  foreground_preference?: SceneForegroundPreference;
   foreground_anchor?: Anchor;
   foreground_scale?: number;
   scrim?: 'none' | 'surface';
   matte?: Matte;
 };
+type LayerPlacement = Required<Omit<Placement, 'foreground_preference'>>;
 type Size = { width: number; height: number };
 // Reference math for consumers. Coordinates are in source pixels for cover
 // and destination units for contain. No image is stretched.
@@ -31,7 +39,12 @@ export function containRect(source: Size, box: Size, anchor: Anchor = 'center') 
   const width = source.width * scale;
   const height = source.height * scale;
   return {
-    x: anchor === 'bottom_left' ? 0 : (box.width - width) / 2,
+    x:
+      anchor === 'bottom_left'
+        ? 0
+        : anchor === 'bottom_right'
+        ? box.width - width
+        : (box.width - width) / 2,
     y: anchor === 'center' ? (box.height - height) / 2 : box.height - height,
     width,
     height,
@@ -43,7 +56,9 @@ type Box = {
   height_pt?: number;
   height_fraction?: number;
   inset_pt?: number;
-  position?: 'right' | 'bottom_left' | 'center';
+  inset_x_fraction?: number;
+  inset_y_fraction?: number;
+  position?: 'right' | Anchor;
 };
 // Reference layout for foreground layers. Width and height are bounded before
 // placement so a narrow surface reduces the glass without changing scene crop.
@@ -53,25 +68,33 @@ export function foregroundRect(
   box: Box,
   placement: Pick<Required<Placement>, 'foreground_anchor' | 'foreground_scale'>,
 ) {
-  const inset = box.inset_pt ?? 0;
+  const insetX =
+    box.inset_x_fraction !== undefined ? box.inset_x_fraction * surface.width : box.inset_pt ?? 0;
+  const insetY =
+    box.inset_y_fraction !== undefined ? box.inset_y_fraction * surface.height : box.inset_pt ?? 0;
   const height = box.height_pt ?? (box.height_fraction ?? 1) * surface.height;
   const width = box.width_pt ?? (height * source.width) / source.height;
   const scale = Math.max(
     0,
     Math.min(
       placement.foreground_scale,
-      (surface.width - 2 * inset) / width,
-      (surface.height - 2 * inset) / height,
+      (surface.width - 2 * insetX) / width,
+      (surface.height - 2 * insetY) / height,
     ),
   );
   const anchor = placement.foreground_anchor;
   const fitted = containRect(source, { width: width * scale, height: height * scale }, anchor);
   return {
-    x: (anchor === 'bottom_left' ? inset : (surface.width - width * scale) / 2) + fitted.x,
+    x:
+      (anchor === 'bottom_left'
+        ? insetX
+        : anchor === 'bottom_right'
+        ? surface.width - insetX - width * scale
+        : (surface.width - width * scale) / 2) + fitted.x,
     y:
       (anchor === 'center'
         ? (surface.height - height * scale) / 2
-        : surface.height - inset - height * scale) + fitted.y,
+        : surface.height - insetY - height * scale) + fitted.y,
     width: fitted.width,
     height: fitted.height,
   };
@@ -82,7 +105,7 @@ type Layer = {
   crop: 'focal' | 'none';
   shape: 'rectangle' | 'circle';
   box?: Box;
-  placement: Required<Placement>;
+  placement: LayerPlacement;
 };
 export type CompositionSpec = {
   aspect: { width: number; height: number } | null;
@@ -96,7 +119,7 @@ export type CompositionSpec = {
   responsive: 'content_width' | 'preserve_aspect' | 'intrinsic';
   narrow?: 'background_only_scene' | 'reduce_foreground_before_crop';
 };
-const defaults = (): Required<Placement> => ({
+const defaults = (): LayerPlacement => ({
   focal_point: { x: 0.5, y: 0.5 },
   foreground_anchor: 'center',
   foreground_scale: 1,
@@ -298,6 +321,7 @@ export function validPlacement(value: unknown, role: ArtworkRole): value is Plac
   if (role === 'scene') {
     allowed.add('focal_point');
     allowed.add('scrim');
+    allowed.add('foreground_preference');
   }
   if (role === 'glassware') {
     allowed.add('foreground_anchor');
@@ -325,7 +349,7 @@ export function validPlacement(value: unknown, role: ArtworkRole): value is Plac
   if (
     'foreground_anchor' in p &&
     (typeof p.foreground_anchor !== 'string' ||
-      !['bottom_left', 'bottom_center', 'center'].includes(p.foreground_anchor))
+      !['bottom_left', 'bottom_center', 'bottom_right', 'center'].includes(p.foreground_anchor))
   )
     return false;
   if (
@@ -336,6 +360,26 @@ export function validPlacement(value: unknown, role: ArtworkRole): value is Plac
       p.foreground_scale > 1.3)
   )
     return false;
+  if ('foreground_preference' in p) {
+    const f = p.foreground_preference as Record<string, unknown> | null;
+    const bounded = (n: unknown, min: number, max: number) =>
+      typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
+    if (
+      !f ||
+      typeof f !== 'object' ||
+      Array.isArray(f) ||
+      Object.keys(f).some(
+        k => !['anchor', 'height_fraction', 'inset_x_fraction', 'inset_y_fraction'].includes(k),
+      ) ||
+      typeof f.anchor !== 'string' ||
+      !['bottom_left', 'bottom_center', 'bottom_right'].includes(f.anchor) ||
+      !bounded(f.height_fraction, 0.3, 0.8) ||
+      !bounded(f.inset_x_fraction, 0, 0.2) ||
+      !bounded(f.inset_y_fraction, 0, 0.2) ||
+      (f.height_fraction as number) + (f.inset_y_fraction as number) > 1
+    )
+      return false;
+  }
   if ('scrim' in p && (typeof p.scrim !== 'string' || !['none', 'surface'].includes(p.scrim)))
     return false;
   if (
@@ -397,9 +441,44 @@ export function composeArtwork(target: ArtworkTarget, theme: ArtworkTheme, roles
               : art?.variant_fallback === 'night_for_day'
               ? 'night_card'
               : 'none';
-          const placement = { ...l.placement, ...override };
+          // Only the detail hero accepts scene-owned foreground layout. Cards
+          // retain their text-safe bounds and narrow-screen policy.
+          const preference =
+            id === 'beer_detail' && l.role === 'foreground'
+              ? readPlacement(roles.scene?.placement, 'scene').foreground_preference
+              : undefined;
+          const layerOverride = { ...override };
+          delete layerOverride.foreground_preference;
+          const placement = { ...l.placement, ...layerOverride };
+          let box = l.box;
+          if (preference) {
+            placement.foreground_anchor = override.foreground_anchor ?? preference.anchor;
+            // A legacy scale is relative to the original surface height.
+            const baseBox = { ...l.box };
+            delete baseBox.inset_pt;
+            box = {
+              ...baseBox,
+              position: placement.foreground_anchor,
+              height_fraction:
+                override.foreground_scale === undefined
+                  ? preference.height_fraction
+                  : l.box?.height_fraction,
+              inset_x_fraction: preference.inset_x_fraction,
+              inset_y_fraction: preference.inset_y_fraction,
+            };
+          }
           return {
             ...l,
+            ...(box ? { box } : {}),
+            ...(preference
+              ? {
+                  placement_source: {
+                    anchor: override.foreground_anchor === undefined ? 'scene' : 'glassware',
+                    height: override.foreground_scale === undefined ? 'scene' : 'glassware',
+                    insets: 'scene',
+                  },
+                }
+              : {}),
             placement,
             presentation: {
               theme,

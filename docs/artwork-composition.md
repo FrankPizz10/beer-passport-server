@@ -87,13 +87,111 @@ avatars resolve to `default_avatar` while the saved selection remains intact.
 ## Placement and compatibility
 
 New assignment overrides are validated by role. Scene accepts
-`focal_point` with finite x/y in [0, 1] and `scrim` of `none` or `surface`.
-Glassware accepts `foreground_anchor` of `bottom_left`, `bottom_center` or
+`focal_point` with finite x/y in [0, 1], `scrim` of `none` or `surface`,
+and an optional `foreground_preference`. Glassware accepts
+`foreground_anchor` of `bottom_left`, `bottom_center`, `bottom_right` or
 `center`, and `foreground_scale` in [0.7, 1.3]. All roles accept `matte` of
 `none`, `day_card` or `night_card`. Unknown or inapplicable fields are
 rejected for new assignments. Existing pins are unchanged. Composition
 applies valid historical fields individually and ignores invalid fields.
 Scene and foreground continue to resolve independently.
+
+### Scene foreground preference (A2)
+
+Create a new scene assignment through the existing authorized draft and
+publish lifecycle. Placement is stored on the assignment and publication
+records the existing audit event and revision. No existing assignments are
+rewritten. Example synthetic assignment request
+
+```json
+{
+  "assetId": 10,
+  "versionId": 20,
+  "target": { "type": "category", "id": 30 },
+  "placement": {
+    "focal_point": { "x": 0.78, "y": 0.5 },
+    "foreground_preference": {
+      "anchor": "bottom_left",
+      "height_fraction": 0.6,
+      "inset_x_fraction": 0.08,
+      "inset_y_fraction": 0.06
+    }
+  }
+}
+```
+
+All four preference fields are required. Anchors are `bottom_left`,
+`bottom_center` and `bottom_right`. Height is in [0.3, 0.8] and each inset
+is in [0, 0.2]. Values must be finite numbers and height plus bottom inset
+must not exceed 1. Unknown fields are rejected. The horizontal inset is
+multiplied by the logical surface width and the vertical inset by its logical
+height. For a 390 × 300 pt hero the example requests a 180 pt tall vessel,
+31.2 pt from the left and 18 pt from the bottom. At 320 pt wide with the
+same aspect ratio these are approximately 147.69, 25.6 and 14.77 pt.
+Center anchors center horizontally within the surface. The reference
+`foregroundRect` preserves aspect and shrinks the requested size to fit
+within both horizontal and vertical insets before placement. Coordinates
+start at the surface's top-left. Device pixel density does not affect them.
+
+Only `beer_detail` uses this preference. Cards retain their existing
+text-safe bounds and narrow-screen policy. Explicit glassware anchor and
+scale override the respective scene fields independently. A glassware scale
+uses the original surface height fraction (0.55 for detail) as its base.
+Scene insets remain in effect. Without a valid scene preference the existing
+surface defaults and glassware overrides remain unchanged. Scene crop
+continues to use its own focal point.
+
+A synthetic excerpt of the canonical detail foreground layer for the
+example, with no glassware overrides, is
+
+```json
+{
+  "role": "foreground",
+  "fit": "contain",
+  "crop": "none",
+  "shape": "rectangle",
+  "box": {
+    "height_fraction": 0.6,
+    "position": "bottom_left",
+    "inset_x_fraction": 0.08,
+    "inset_y_fraction": 0.06
+  },
+  "placement": {
+    "focal_point": { "x": 0.5, "y": 0.5 },
+    "foreground_anchor": "bottom_left",
+    "foreground_scale": 1,
+    "scrim": "none",
+    "matte": "none"
+  },
+  "placement_source": { "anchor": "scene", "height": "scene", "insets": "scene" }
+}
+```
+
+The excerpt omits presentation metadata. Use `placement.foreground_anchor`
+for the effective anchor. The optional
+`placement_source` identifies scene or glassware contributions when a
+scene preference is active. The scene and foreground role identities and
+sources remain independent in the response.
+
+### Admin and Mobile integration
+
+Admin should extend scene assignment validation and its editor with the
+four required preference fields and the bounds above, and allow
+`bottom_right` for glassware. Preserve these fields on edit and preview.
+Update the shared preview geometry for right alignment and fractional
+insets, using the effective box and anchor returned by the server. Do not
+send scene preferences on glassware assignments. Use the existing draft,
+publish and conflict handling paths.
+
+Mobile should decode the optional box inset fractions and right anchor,
+apply the same aspect-preserving geometry, and retain existing behavior for
+responses without them. Use effective placement for detail and keep card
+and narrow-screen behavior intact. Compare Admin and native previews at
+320 and 390 logical points in Day and Night with synthetic tall and wide
+vessels before wider publication. Older clients can continue using the
+original role fields and bundled fallback. Clients that only understand the
+original composition geometry may show the legacy approximation for a new
+scene preference until updated.
 
 Consumers should use the returned effective layer placement. Older clients
 can ignore `composition` and `alpha_channel` and continue using the original
