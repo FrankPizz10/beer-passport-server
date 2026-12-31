@@ -17,3 +17,5 @@ Secrets
 .DS_Store
 
 coverage
+# Private local artwork development data and credentials
+.local-artwork-p3*/
