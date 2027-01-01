@@ -180,6 +180,8 @@ jobs:
             echo "No changed TypeScript files to lint."
           fi
       - run: npm run build
+      - name: Local agent contract tests
+        run: node --test test/agent/*.test.cjs
       - name: Tests
         run: npm test -- --runInBand
 
