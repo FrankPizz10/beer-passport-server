@@ -94,6 +94,9 @@ function waitForDb(id) {
   for (let i = 0; i < 60; i++) {
     const r = spawnSync('docker', ['exec', id, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'beerpassport']);
     if (r.status === 0) return;
+    if (docker(['container', 'inspect', '--format', '{{.State.Running}}', id]) !== 'true') {
+      throw new Error(`PostgreSQL exited during startup: ${docker(['logs', '--tail', '30', id])}`);
+    }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
   }
   throw new Error('PostgreSQL did not become ready');
@@ -168,7 +171,8 @@ try {
     build('admin-prior', path.join(oldAdmin, 'server'), path.join(oldAdmin, 'server/Dockerfile'), previous.admin)];
   network = docker(['network', 'create', '--label', `${label}=${tag}`, tag]);
   for (const scenario of ['empty', 'previous']) {
-    const db = start('db', 'postgres:16-alpine', ['-e', 'POSTGRES_PASSWORD=disposable', '-e', 'POSTGRES_DB=beerpassport']);
+    const db = start('db', 'postgres:16-alpine', ['--tmpfs', '/var/lib/postgresql/data',
+      '-e', 'POSTGRES_PASSWORD=disposable', '-e', 'POSTGRES_DB=beerpassport']);
     waitForDb(db);
     if (scenario === 'previous') {
       migrate(priorMigrations);
