@@ -17,6 +17,10 @@ migration images. The CI jobs pin the peer repository revision.
 These source revisions provide historical compatibility targets. The running
 production image digests and ledger remain unverified. The rehearsal builds local
 images from these commits and records their IDs. It never accesses production.
+The historical Server image uses Node 20 Alpine 3.19 in the disposable build
+because its dependency tree uses `SlowBuffer`, removed in Node 26. The source
+and migration files remain pinned to the historical commit. These locally built
+images do not reproduce or verify the deployed runtime image digest.
 
 ## Coverage and limits
 

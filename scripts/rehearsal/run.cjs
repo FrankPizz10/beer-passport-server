@@ -209,6 +209,14 @@ try {
   temp = fs.mkdtempSync(path.join(os.tmpdir(), tag + '-'));
   const oldServer = archive(server, previous.server, 'server-previous');
   const oldAdmin = archive(admin, previous.admin, 'admin-previous');
+  // The historical dependency tree uses SlowBuffer, removed in Node 26.
+  // Build its unchanged source with a compatible runtime in this disposable copy.
+  const historicalDockerfile = path.join(oldServer, 'Dockerfile');
+  const historicalBuild = fs.readFileSync(historicalDockerfile, 'utf8');
+  if (!historicalBuild.includes('FROM node:lts-alpine')) throw new Error('Historical base image changed');
+  fs.writeFileSync(historicalDockerfile, historicalBuild.replace('FROM node:lts-alpine',
+    'FROM node:20-alpine3.19@sha256:1cc9088b0fbcb2009a8fc2cb57916cd129cd5e32b3c75fb12bb24bac76917a96'));
+  console.log('Historical Server rehearsal runtime: Node 20 Alpine 3.19');
   const upgrade = verifyUpgradeSources(oldServer);
   const currentServer = git(server, ['rev-parse', 'HEAD']);
   const currentAdmin = git(admin, ['rev-parse', 'HEAD']);
