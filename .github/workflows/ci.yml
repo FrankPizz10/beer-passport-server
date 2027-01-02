@@ -246,3 +246,29 @@ jobs:
         run: node scripts/test-artwork-ingestion.cjs
       - name: Verify separate artwork administration and runtime roles
         run: node scripts/test-artwork-roles.cjs
+
+  postgres-compatibility:
+    name: PostgreSQL 16 API compatibility rehearsal
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: server-src
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: FrankPizz10/beer-passport-admin
+          ref: 4a72ecde67b0199e20d5152452d2373a405327be
+          path: admin-src
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Rehearse migrations and both API generations
+        run: node server-src/scripts/rehearsal/run.cjs server-src admin-src

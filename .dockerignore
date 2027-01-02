@@ -10,6 +10,7 @@ dist
 coverage
 # Tests and docs are not needed inside the runtime image
 test
+scripts/rehearsal
 *.md
 Dockerfile
 .dockerignore
