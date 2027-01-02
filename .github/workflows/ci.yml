@@ -10,6 +10,30 @@ permissions:
   contents: read
 
 jobs:
+  schema-history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify migration checksums and append-only history
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            node scripts/verify-prisma-history.cjs --base "$BASE_SHA" "$HEAD_SHA"
+          else
+            node scripts/verify-prisma-history.cjs
+          fi
+          node --test test/Prisma/migrationHistory.test.cjs
+
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -85,6 +109,12 @@ jobs:
         run: |
           docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
           docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
+      - name: Verify SQL-only constraints and triggers
+        run: |
+          docker run --rm --network host -e PGPASSWORD=disposable \
+            -v "$PWD:/workspace:ro" postgres:16 \
+            psql -h 127.0.0.1 -U postgres -d beerpassport -v ON_ERROR_STOP=1 \
+            -f /workspace/server/db/verify-sql-only-contracts.sql
       - name: Grant and verify runtime role after migrations
         run: |
           set -euo pipefail
