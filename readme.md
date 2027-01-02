@@ -11,6 +11,8 @@ is **not** deployed; do not document or build production from it.
 
 Key documents on this branch:
 
+- [docs/prisma-authority.md](docs/prisma-authority.md) — schema ownership,
+  immutable Admin pins and PostgreSQL migration history verification.
 - [docs/migration-release-runbook.md](docs/migration-release-runbook.md)
   — the production release procedure (reviewed images, snapshot gate,
   coordinated release).

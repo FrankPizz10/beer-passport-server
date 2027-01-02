@@ -10,6 +10,30 @@ permissions:
   contents: read
 
 jobs:
+  schema-history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify migration checksums and append-only history
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            node scripts/verify-prisma-history.cjs --base "$BASE_SHA" "$HEAD_SHA"
+          else
+            node scripts/verify-prisma-history.cjs
+          fi
+          node --test test/Prisma/migrationHistory.test.cjs
+
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -64,6 +88,11 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
       - name: Build canonical migration image
         run: docker build --build-arg VCS_REF="$GITHUB_SHA" -f Dockerfile.migrations -t beerpassport-migrations:ci .
       - name: Bootstrap runtime login before preflight on disposable PostgreSQL
@@ -85,6 +114,19 @@ jobs:
         run: |
           docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
           docker run --rm --network host -e DATABASE_URL beerpassport-migrations:ci
+      - name: Verify SQL-only constraints and triggers
+        run: |
+          docker run --rm --network host -e PGPASSWORD=disposable \
+            -v "$PWD:/workspace:ro" postgres:16 \
+            psql -h 127.0.0.1 -U postgres -d beerpassport -v ON_ERROR_STOP=1 \
+            -f /workspace/server/db/verify-sql-only-contracts.sql
+      - name: Compare migrated database with canonical Prisma schema
+        env:
+          DATABASE_URL: postgresql://postgres:disposable@127.0.0.1:5432/beerpassport?schema=public
+          PRISMA_SCHEMA_VERIFY_DISPOSABLE: '1'
+        run: |
+          node scripts/verify-prisma-database-schema.cjs
+          node --test test/Prisma/databaseSchema.test.cjs
       - name: Grant and verify runtime role after migrations
         run: |
           set -euo pipefail
