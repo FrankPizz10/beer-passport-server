@@ -4,6 +4,24 @@ DO $verify$
 DECLARE
   expected record;
 BEGIN
+  -- Prisma cannot represent these GIN indexes. Check their full definitions
+  -- before accepting their absence from the Prisma schema diff.
+  FOR expected IN SELECT * FROM (VALUES
+    ('beers_name_trgm_idx', 'CREATE INDEX beers_name_trgm_idx ON public.beers USING gin (name gin_trgm_ops)'),
+    ('beers_search_vector_idx', 'CREATE INDEX beers_search_vector_idx ON public.beers USING gin (search_vector)'),
+    ('breweries_name_trgm_idx', 'CREATE INDEX breweries_name_trgm_idx ON public.breweries USING gin (name gin_trgm_ops)')
+  ) AS indexes(index_name, definition)
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = expected.index_name
+        AND i.indisvalid AND i.indisready AND pg_get_indexdef(i.indexrelid) = expected.definition
+    ) THEN
+      RAISE EXCEPTION 'Missing or altered SQL-managed index %', expected.index_name;
+    END IF;
+  END LOOP;
   FOR expected IN SELECT * FROM (VALUES
     ('friends', 'friends_user_order_check'),
     ('discovery_decisions', 'discovery_decisions_target_present'),

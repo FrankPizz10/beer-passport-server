@@ -88,6 +88,11 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
       - name: Build canonical migration image
         run: docker build --build-arg VCS_REF="$GITHUB_SHA" -f Dockerfile.migrations -t beerpassport-migrations:ci .
       - name: Bootstrap runtime login before preflight on disposable PostgreSQL
@@ -115,6 +120,13 @@ jobs:
             -v "$PWD:/workspace:ro" postgres:16 \
             psql -h 127.0.0.1 -U postgres -d beerpassport -v ON_ERROR_STOP=1 \
             -f /workspace/server/db/verify-sql-only-contracts.sql
+      - name: Compare migrated database with canonical Prisma schema
+        env:
+          DATABASE_URL: postgresql://postgres:disposable@127.0.0.1:5432/beerpassport?schema=public
+          PRISMA_SCHEMA_VERIFY_DISPOSABLE: '1'
+        run: |
+          node scripts/verify-prisma-database-schema.cjs
+          node --test test/Prisma/databaseSchema.test.cjs
       - name: Grant and verify runtime role after migrations
         run: |
           set -euo pipefail
