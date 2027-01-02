@@ -9,8 +9,8 @@ const [serverArg, adminArg] = process.argv.slice(2);
 if (!serverArg || !adminArg) throw new Error('Usage: node run.cjs SERVER_ROOT ADMIN_ROOT');
 const server = path.resolve(serverArg), admin = path.resolve(adminArg);
 const previous = {
-  server: '6575cda9519d6629eb843e9847aab809ec3424ce',
-  admin: '4a72ecde67b0199e20d5152452d2373a405327be',
+  server: 'c61f57070f7196aeb38fb55bcfea4678b7fef6e1',
+  admin: '27c6a49659bab8d061df109f416382a9e84251b5',
 };
 const tag = 'bp-a54-' + randomBytes(8).toString('hex');
 const label = 'beerpassport.rehearsal';
@@ -78,13 +78,33 @@ function ledger(id) {
   return sql(id, `SELECT count(*) || ':' || md5(string_agg(migration_name || ':' || checksum, ',' ORDER BY migration_name))
     FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL;`);
 }
-function verifyLedger(id) {
-  const dir = path.join(server, 'prisma/migrations');
+function verifyLedger(id, source = server) {
+  const dir = path.join(source, 'prisma/migrations');
   const expected = fs.readdirSync(dir, { withFileTypes: true }).filter(x => x.isDirectory())
     .map(x => `${x.name}:${digest(path.join(dir, x.name, 'migration.sql'))}`).sort();
   const actual = sql(id, `SELECT migration_name || ':' || checksum FROM _prisma_migrations
     WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name;`).split('\n');
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('Migration ledger differs from source');
+}
+function migrationNames(root) {
+  return fs.readdirSync(path.join(root, 'prisma/migrations'), { withFileTypes: true })
+    .filter(x => x.isDirectory()).map(x => x.name).sort();
+}
+function verifyUpgradeSources(oldServer) {
+  const before = migrationNames(oldServer), after = migrationNames(server);
+  if (JSON.stringify(after.slice(0, before.length)) !== JSON.stringify(before)) {
+    throw new Error('Previous migrations are not a prefix of the current chain');
+  }
+  for (const name of before) {
+    const file = `prisma/migrations/${name}/migration.sql`;
+    if (!after.includes(name) || digest(path.join(oldServer, file)) !== digest(path.join(server, file))) {
+      throw new Error(`Applied migration changed: ${name}`);
+    }
+  }
+  const pending = after.filter(name => !before.includes(name));
+  if (!pending.length) throw new Error('Previous chain has no pending migrations');
+  console.log(`Upgrade from ${before.length} migrations; pending ${pending.join(', ')}`);
+  return { before, pending };
 }
 function migrate(image) {
   return docker(['run', '--rm', '--network', network, '-e',
@@ -111,6 +131,8 @@ function provision(id) {
   sql(id, adminSql('approval-role.sql'), 'postgres', ['-v', 'approver_password=disposable']);
   sql(id, adminSql('discovery-reviewer-role.sql'), 'postgres', ['-v', 'reviewer_password=disposable']);
   for (const file of ['catalog-writer-role.sql', 'collection-admin-writer-role.sql', 'admin-access-role.sql']) sql(id, adminSql(file));
+  sql(id, serverSql('artwork-admin-role-bootstrap.sql'));
+  sql(id, serverSql('artwork-admin-role.sql'));
   sql(id, serverSql('verify-server-runtime-role.sql'), 'beerpassport_server_runtime');
   sql(id, `DO $$ BEGIN
     IF has_table_privilege('beerpassport_admin_viewer', 'users', 'INSERT,UPDATE,DELETE') OR
@@ -134,9 +156,28 @@ function provision(id) {
   }
   console.log('Role privilege verification and denied operations passed');
 }
+function exerciseWriters(id) {
+  const operations = [
+    ['beerpassport_catalog_writer', `UPDATE beers SET name = 'Synthetic catalog edit' WHERE id = 9201`],
+    ['beerpassport_collection_admin_writer', `UPDATE collections SET description = 'Synthetic edit' WHERE id = 9101`],
+    ['beerpassport_admin_access_writer', `INSERT INTO admin_access_grants (uid, granted_by_uid) VALUES ('rehearsal-stranger', 'rehearsal-owner')`],
+    ['beerpassport_artwork_admin', `INSERT INTO artwork_assets (role, title) VALUES ('scene', 'Synthetic draft')`],
+  ];
+  for (const [role, statement] of operations) {
+    sql(id, `BEGIN; DO $$ DECLARE n integer; BEGIN
+      ${statement}; GET DIAGNOSTICS n = ROW_COUNT;
+      IF n <> 1 THEN RAISE EXCEPTION 'Expected one written row'; END IF;
+    END $$; ROLLBACK;`, role);
+    sql(id, `DO $$ BEGIN BEGIN
+      EXECUTE 'DELETE FROM users WHERE false';
+      EXCEPTION WHEN insufficient_privilege THEN RETURN; END;
+      RAISE EXCEPTION 'Expected denied user deletion'; END $$;`, role);
+    console.log(`${role}: scoped write succeeded, user deletion denied`);
+  }
+}
 function startServer(image) {
   return start('api', image, ['-e', 'PORT=3000', '-e', 'FIREBASE_PROJECT_ID=ci-rehearsal',
-    '-e', 'FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099', '-e',
+    '-e',
     'DATABASE_URL=postgresql://beerpassport_server_runtime:disposable@db:5432/beerpassport',
     '-v', `${probes}:/probe:ro`, '--entrypoint', 'node'], ['--require', '/probe/server-auth.cjs',
     '/beer-passport-server/dist/src/index.js']);
@@ -147,17 +188,28 @@ function startAdmin(image) {
     'DATABASE_URL_WRITE=postgresql://beerpassport_admin_approver:disposable@db:5432/beerpassport',
     '-v', `${probes}:/probe:ro`, '--entrypoint', 'node'], ['/probe/admin-start.cjs']);
 }
-function probe(image) {
+function probe(image, serverVersion, adminVersion, imageId) {
   // Wait for both HTTP listeners; the assertions below are never retried.
   const wait = `for (let i=0;i<60;i++){try{const r=await Promise.all([fetch('http://api:3000/health'),fetch('http://admin:4100/admin-api/v1/health')]);if(r.every(x=>x.ok))process.exit(0)}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)`;
-  docker(['run', '--rm', '--network', network, '--entrypoint', 'node', image, '--input-type=module', '-e', wait]);
-  docker(['run', '--rm', '--network', network, '-v', `${probes}:/probe:ro`, '--entrypoint', 'node',
-    image, '/probe/probe.cjs', 'http://api:3000', 'http://admin:4100']);
+  try {
+    docker(['run', '--rm', '--network', network, '--entrypoint', 'node', image, '--input-type=module', '-e', wait]);
+    const output = docker(['run', '--rm', '--network', network, '-v', `${probes}:/probe:ro`, '--entrypoint', 'node',
+      image, '/probe/probe.cjs', 'http://api:3000', 'http://admin:4100', serverVersion, adminVersion, String(imageId)]);
+    if (output) console.log(output);
+  } catch (error) {
+    for (const id of containers.slice(-2)) {
+      if (!owned('container', id)) continue;
+      const logs = spawnSync('docker', ['logs', '--tail', '30', id], { encoding: 'utf8' });
+      console.error(`Disposable API ${id}: ${logs.stdout}\n${logs.stderr}`);
+    }
+    throw error;
+  }
 }
 try {
   temp = fs.mkdtempSync(path.join(os.tmpdir(), tag + '-'));
   const oldServer = archive(server, previous.server, 'server-previous');
   const oldAdmin = archive(admin, previous.admin, 'admin-previous');
+  const upgrade = verifyUpgradeSources(oldServer);
   const currentServer = git(server, ['rev-parse', 'HEAD']);
   const currentAdmin = git(admin, ['rev-parse', 'HEAD']);
   console.log(`Server schema SHA256 ${digest(path.join(server, 'prisma/schema.prisma'))}`);
@@ -176,10 +228,18 @@ try {
     waitForDb(db);
     if (scenario === 'previous') {
       migrate(priorMigrations);
+      verifyLedger(db, oldServer);
       sql(db, fs.readFileSync(path.join(probes, 'fixture.sql'), 'utf8'));
       console.log(`Previous ledger ${ledger(db)}`);
+      if (!ledger(db).startsWith(`${upgrade.before.length}:`)) throw new Error('Unexpected previous ledger');
     }
-    migrate(migrations);
+    const applied = migrate(migrations);
+    if (scenario === 'previous') {
+      for (const name of upgrade.pending) {
+        if (!applied.includes(name)) throw new Error(`Pending migration did not run: ${name}`);
+      }
+      console.log(`Upgrade applied ${upgrade.pending.length} migrations`);
+    }
     verifyLedger(db);
     const first = ledger(db);
     const reapplied = migrate(migrations);
@@ -189,15 +249,30 @@ try {
     console.log(`${scenario} migrated ledger ${first}; reapply skipped`);
     sql(db, fs.readFileSync(path.join(server, 'server/db/verify-sql-only-contracts.sql'), 'utf8'));
     if (scenario === 'empty') sql(db, fs.readFileSync(path.join(probes, 'fixture.sql'), 'utf8'));
+    sql(db, fs.readFileSync(path.join(probes, 'current-fixture.sql'), 'utf8'));
+    sql(db, `DO $$ BEGIN IF NOT EXISTS (SELECT FROM user_badges WHERE id = 9101 AND earned
+      AND earned_at = TIMESTAMP '2025-01-01 00:00:00') OR NOT EXISTS
+      (SELECT FROM notifications WHERE user_id = 9101 AND type::text = 'FOLLOW_REQUEST') OR NOT EXISTS
+      (SELECT FROM follow_requests WHERE requester_id = 9103 AND target_id = 9101)
+      THEN RAISE EXCEPTION 'Synthetic history was not preserved'; END IF; END $$;`);
     provision(db);
-    for (let i = 0; i < 2; i++) {
-      const s = startServer(servers[i]), a = startAdmin(admins[i]);
-      probe(servers[i]);
-      console.log(`${scenario}: ${i ? 'prior' : 'current'} API probes passed`);
+    exerciseWriters(db);
+    docker(['run', '--rm', '--network', network, '-e',
+      'DATABASE_URL=postgresql://beerpassport_server_runtime:disposable@db:5432/beerpassport',
+      '-v', `${probes}:/probe:ro`, '--entrypoint', 'node', servers[0], '/probe/artwork-probe.cjs']);
+    console.log('Artwork inheritance, theme fallback and bundled fallback passed');
+    let combination = 0;
+    for (const si of [0, 1]) for (const ai of [0, 1]) {
+      const s = startServer(servers[si]), a = startAdmin(admins[ai]);
+      probe(servers[si], si ? 'prior' : 'current', ai ? 'prior' : 'current', 9201 + combination++);
+      console.log(`${scenario}: ${si ? 'prior' : 'current'} Server / ${ai ? 'prior' : 'current'} Admin probes passed`);
       for (const id of [a, s]) {
         if (!owned('container', id)) throw new Error('Container ownership changed');
         docker(['rm', '-f', id]); containers.splice(containers.indexOf(id), 1);
       }
+    }
+    if (sql(db, `SELECT count(*) FROM image_review_events WHERE beverage_id = 9201 AND action = 'reject';`) !== '4') {
+      throw new Error('Scoped decisions did not produce four audit events');
     }
     // A deliberately incompatible schema must be detected by Prisma diff.
     sql(db, 'ALTER TABLE user_badges RENAME COLUMN earned_at TO incompatible_earned_at;');
